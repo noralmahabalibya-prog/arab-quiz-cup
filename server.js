@@ -32,30 +32,111 @@ const CMAP = Object.fromEntries(COUNTRIES.map((c) => [c.id, c]));
 const GROUPS = ["A", "B", "C", "D"];
 
 // ---------- persistence ----------
+// الأولوية: PostgreSQL إذا كان DATABASE_URL مضبوطاً (مخطط معزول arab_quiz_cup)، وإلا ملف JSON محلي.
+const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
+const PG_SCHEMA = "arab_quiz_cup";
 let state = { log: [], rounds: [] };
-try {
-  if (fs.existsSync(DATA_FILE)) {
-    const loaded = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-    if (Array.isArray(loaded.log)) state.log = loaded.log;
-    if (Array.isArray(loaded.rounds)) state.rounds = loaded.rounds;
+let pgPool = null;
+let storageBackend = "json";
+
+function loadFromFile() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const loaded = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+      if (Array.isArray(loaded.log)) state.log = loaded.log;
+      if (Array.isArray(loaded.rounds)) state.rounds = loaded.rounds;
+      return true;
+    }
+  } catch (e) {
+    console.error("state load failed:", e.message);
   }
-} catch (e) {
-  console.error("state load failed:", e.message);
+  return false;
 }
+function saveToFile() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = DATA_FILE + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(state));
+    fs.renameSync(tmp, DATA_FILE);
+  } catch (e) {
+    console.error("state save failed:", e.message);
+  }
+}
+
+async function initPostgres() {
+  if (!DATABASE_URL) return false;
+  const { Pool } = require("pg");
+  const needsSsl = /sslmode=require/.test(DATABASE_URL) || /\.render\.com/.test(DATABASE_URL);
+  pgPool = new Pool({
+    connectionString: DATABASE_URL.replace(/[?&]sslmode=[^&]*/g, ""),
+    ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    max: 3,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+  });
+  pgPool.on("error", (e) => console.error("pg pool error:", e.message));
+  await pgPool.query(`CREATE SCHEMA IF NOT EXISTS ${PG_SCHEMA}`);
+  await pgPool.query(`CREATE TABLE IF NOT EXISTS ${PG_SCHEMA}.state (
+    id integer PRIMARY KEY,
+    log jsonb NOT NULL DEFAULT '[]'::jsonb,
+    rounds jsonb NOT NULL DEFAULT '[]'::jsonb,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  const r = await pgPool.query(`SELECT log, rounds FROM ${PG_SCHEMA}.state WHERE id = 1`);
+  if (r.rows.length) {
+    if (Array.isArray(r.rows[0].log)) state.log = r.rows[0].log;
+    if (Array.isArray(r.rows[0].rounds)) state.rounds = r.rows[0].rounds;
+  } else {
+    // أول تشغيل: انقل أي بيانات موجودة في الملف المحلي إن وجدت
+    loadFromFile();
+    await pgPool.query(
+      `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds) VALUES (1, $1::jsonb, $2::jsonb) ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify(state.log), JSON.stringify(state.rounds)]
+    );
+  }
+  storageBackend = "postgres";
+  console.log("storage: postgres (schema " + PG_SCHEMA + "), log=" + state.log.length + " rounds=" + state.rounds.length);
+  return true;
+}
+
 let saveTimer = null;
+let pgWriting = false;
+let pgDirty = false;
+async function writePostgres() {
+  if (pgWriting) { pgDirty = true; return; }
+  pgWriting = true;
+  try {
+    await pgPool.query(
+      `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds, updated_at) VALUES (1, $1::jsonb, $2::jsonb, now())
+       ON CONFLICT (id) DO UPDATE SET log = EXCLUDED.log, rounds = EXCLUDED.rounds, updated_at = now()`,
+      [JSON.stringify(state.log), JSON.stringify(state.rounds)]
+    );
+  } catch (e) {
+    console.error("pg save failed:", e.message);
+  } finally {
+    pgWriting = false;
+    if (pgDirty) { pgDirty = false; writePostgres(); }
+  }
+}
 function save() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      const tmp = DATA_FILE + ".tmp";
-      fs.writeFileSync(tmp, JSON.stringify(state));
-      fs.renameSync(tmp, DATA_FILE);
-    } catch (e) {
-      console.error("state save failed:", e.message);
-    }
+    saveToFile();
+    if (pgPool && storageBackend === "postgres") writePostgres();
   }, 500);
+}
+async function flushPostgres() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; saveToFile(); }
+  if (pgPool && storageBackend === "postgres") {
+    try {
+      await pgPool.query(
+        `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds, updated_at) VALUES (1, $1::jsonb, $2::jsonb, now())
+         ON CONFLICT (id) DO UPDATE SET log = EXCLUDED.log, rounds = EXCLUDED.rounds, updated_at = now()`,
+        [JSON.stringify(state.log), JSON.stringify(state.rounds)]
+      );
+    } catch (e) { console.error("pg flush failed:", e.message); }
+  }
 }
 
 // ---------- tournament ----------
@@ -399,6 +480,13 @@ app.use(express.json({ limit: "20kb" }));
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
 app.get("/healthz", (req, res) => res.status(200).send("OK"));
+app.get("/api/storage", async (req, res) => {
+  let dbLog = null;
+  if (pgPool && storageBackend === "postgres") {
+    try { const r = await pgPool.query(`SELECT jsonb_array_length(log) AS n, jsonb_array_length(rounds) AS m, updated_at FROM ${PG_SCHEMA}.state WHERE id = 1`); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }
+  }
+  res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog });
+});
 
 app.get("/api/tournament", (req, res) => res.json(tournamentPayload()));
 
@@ -486,4 +574,21 @@ setInterval(() => {
   for (const [sid, s] of sessions) if (now - (s.lastStart || 0) > 60 * 60 * 1000) sessions.delete(sid);
 }, 1000).unref();
 
-app.listen(PORT, "0.0.0.0", () => console.log("arab-quiz-cup listening on " + PORT));
+async function main() {
+  if (DATABASE_URL) {
+    try { await initPostgres(); }
+    catch (e) {
+      console.error("postgres init failed, falling back to JSON file:", e.message);
+      pgPool = null; storageBackend = "json";
+      loadFromFile();
+    }
+  } else {
+    loadFromFile();
+    console.log("storage: json file (DATABASE_URL not set)");
+  }
+  app.listen(PORT, "0.0.0.0", () => console.log("arab-quiz-cup listening on " + PORT));
+}
+for (const sig of ["SIGTERM", "SIGINT"]) {
+  process.on(sig, async () => { await flushPostgres(); process.exit(0); });
+}
+main();
