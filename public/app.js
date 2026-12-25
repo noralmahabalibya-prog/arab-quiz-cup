@@ -223,6 +223,34 @@
     return verb + " لصالح " + c.name + " " + c.flag + " في كأس العرب للأسئلة! ادخل الآن وادعم بلدك 🏆\n" + url;
   }
 
+
+  // ---------- Telegram subscribe prompt (after 2 completed matches) ----------
+  const TG_URL = "https://t.me/Alaadin32";
+  function countCompletedMatch(matchId) {
+    let n = parseInt(localStorage.getItem("aqc_matches_played") || "0", 10) || 0;
+    if (matchId && localStorage.getItem("aqc_last_counted_match") === matchId) return n;
+    n += 1;
+    localStorage.setItem("aqc_matches_played", String(n));
+    if (matchId) localStorage.setItem("aqc_last_counted_match", matchId);
+    return n;
+  }
+  function tgCardHtml() {
+    return '<div class="tg-card" id="tgCard">' +
+      '<button class="tg-close" id="tgClose" aria-label="إغلاق">✕</button>' +
+      '<div class="tg-icon">📢</div>' +
+      '<div class="tg-text"><b>تابع نتائج المسابقة أولاً بأول على تيليجرام 📢</b>' +
+      '<a class="btn tg-btn" href="' + TG_URL + '" target="_blank" rel="noopener noreferrer">اشترك في قناة @Alaadin32 على تيليجرام</a></div>' +
+      "</div>";
+  }
+  function maybeShowTelegram(played) {
+    const old = $("tgCard");
+    if (old) old.remove();
+    if (played < 2) return;
+    if (sessionStorage.getItem("aqc_tg_dismissed") === "1") return;
+    $("resultCard").insertAdjacentHTML("beforeend", tgCardHtml());
+    $("tgClose").onclick = () => { sessionStorage.setItem("aqc_tg_dismissed", "1"); const el = $("tgCard"); if (el) el.remove(); };
+  }
+
   async function renderResult(d) {
     clearInterval(tickTimer);
     clearTimeout(pollTimer);
@@ -254,6 +282,7 @@
     $("shareWa").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
     $("againBtn").onclick = () => { show("home"); startPlay(); };
     $("homeBtn").onclick = () => show("home");
+    maybeShowTelegram(countCompletedMatch(d.matchId));
   }
   function countryRankFresh(c) {
     const ov = T.overall.find((r) => r.id === c.id);
