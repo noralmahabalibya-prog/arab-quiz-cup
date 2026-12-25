@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: arab-quiz-cup
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: alaadin-translate-db
+          property: connectionString
