@@ -268,7 +268,22 @@ function pickQuestions(sid) {
   const idx = BANK.map((_, i) => i);
   for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
   const fresh = idx.filter((i) => !recent.has(i));
-  const chosen = fresh.slice(0, QUESTIONS_PER_MATCH);
+  // مزيج يميل للصعوبة: لكل سؤال 10% سهل، 55% متوسط، 35% صعب (مع بدائل إذا نفدت فئة)
+  const diff = (i) => BANK[i][4] || "m";
+  const chosen = [];
+  for (let n = 0; n < QUESTIONS_PER_MATCH; n++) {
+    const r = Math.random();
+    const want = r < 0.10 ? "e" : r < 0.65 ? "m" : "h";
+    const order = want === "e" ? ["e", "m", "h"] : want === "m" ? ["m", "h", "e"] : ["h", "m", "e"];
+    let pick = -1;
+    for (const d of order) {
+      pick = fresh.find((i) => !chosen.includes(i) && diff(i) === d);
+      if (pick !== undefined && pick >= 0) break;
+    }
+    if (pick === undefined || pick < 0) pick = fresh.find((i) => !chosen.includes(i));
+    if (pick === undefined) break;
+    chosen.push(pick);
+  }
   while (chosen.length < QUESTIONS_PER_MATCH) chosen.push(idx.find((i) => !chosen.includes(i)));
   // خلط ترتيب الخيارات لكل سؤال
   const orders = chosen.map(() => {
