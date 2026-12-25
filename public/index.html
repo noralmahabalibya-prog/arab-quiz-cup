@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#071428">
+<meta name="description" content="كأس العرب للأسئلة — مسابقة 1 ضد 1 بين الدول العربية لمدة أسبوع">
+<title>كأس العرب للأسئلة 🏆</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏆</text></svg>">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="trophy">🏆</span><div><h1>كأس العرب للأسئلة</h1><p>مبارزات 1 ضد 1 بين 22 دولة عربية</p></div></div>
+  <div class="stage-pill" id="stagePill">…</div>
+</header>
+
+<main>
+  <!-- HOME -->
+  <section id="screen-home" class="screen">
+    <div class="hero card">
+      <div class="countdown">
+        <div class="cd-label" id="cdLabel">الوقت المتبقي على نهاية المرحلة</div>
+        <div class="cd-time" id="cdTime">--:--:--</div>
+        <div class="cd-days" id="cdDays"></div>
+      </div>
+      <div class="timeline" id="timeline"></div>
+    </div>
+
+    <div class="card setup">
+      <label for="nick">اسمك (اختياري)</label>
+      <input id="nick" maxlength="20" placeholder="العب كضيف أو اكتب اسمك" autocomplete="nickname">
+      <div class="label-row"><span>اختر دولتك</span><span class="muted" id="pickedLabel"></span></div>
+      <div class="countries" id="countries"></div>
+      <button class="btn primary big" id="playBtn">⚔️ العب الآن</button>
+      <p class="hint">5 أسئلة · 10 ثوانٍ لكل سؤال · الفوز = 10 نقاط لدولتك · التعادل = 3 نقاط</p>
+      <p class="error" id="homeError" hidden></p>
+    </div>
+
+    <div class="card" id="standingsCard"></div>
+  </section>
+
+  <!-- SEARCHING -->
+  <section id="screen-search" class="screen" hidden>
+    <div class="card center">
+      <div class="radar"><span></span></div>
+      <h2>نبحث لك عن منافس…</h2>
+      <p class="muted">نبحث عن لاعب من دولة أخرى متصل الآن</p>
+      <div class="vs-mini" id="searchMe"></div>
+    </div>
+  </section>
+
+  <!-- MATCH -->
+  <section id="screen-match" class="screen" hidden>
+    <div class="scorebar card">
+      <div class="side" id="meSide"></div>
+      <div class="mid"><div class="qnum" id="qNum">1/5</div><div class="timer" id="timer">10</div></div>
+      <div class="side opp" id="oppSide"></div>
+    </div>
+    <div class="timebar"><div id="timeFill"></div></div>
+    <div class="card question">
+      <div class="cat" id="qCat"></div>
+      <h2 id="qText"></h2>
+      <div class="choices" id="choices"></div>
+      <div class="opp-progress muted" id="oppProgress"></div>
+    </div>
+  </section>
+
+  <!-- WAITING OPPONENT -->
+  <section id="screen-waitopp" class="screen" hidden>
+    <div class="card center">
+      <div class="radar"><span></span></div>
+      <h2>أنهيت أسئلتك ✅</h2>
+      <p class="muted">بانتظار انتهاء منافسك…</p>
+    </div>
+  </section>
+
+  <!-- RESULT -->
+  <section id="screen-result" class="screen" hidden>
+    <div class="card result" id="resultCard"></div>
+    <div class="card" id="reviewCard"></div>
+    <div class="card" id="resultStandings"></div>
+  </section>
+</main>
+
+<footer>كأس العرب للأسئلة · المجموعات 4 أيام ثم ربع النهائي ونصف النهائي والنهائي</footer>
+<div class="toast" id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,271 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const screens = ["home", "search", "match", "waitopp", "result"];
+  function show(name) { screens.forEach((s) => { $("screen-" + s).hidden = s !== name; }); window.scrollTo(0, 0); }
+
+  let sid = localStorage.getItem("aqc_sid");
+  if (!sid) { sid = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)); localStorage.setItem("aqc_sid", sid); }
+  let country = localStorage.getItem("aqc_country") || "";
+  $("nick").value = localStorage.getItem("aqc_nick") || "";
+
+  let T = null; // tournament payload
+  let serverOffset = 0;
+  let tab = "A";
+  let pollTimer = null, tickTimer = null, qDeadline = 0, qRemainingAtFetch = 0, answered = false, curIndex = -1;
+
+  const cmap = () => Object.fromEntries((T ? T.countries : []).map((c) => [c.id, c]));
+  const cname = (id) => { const c = cmap()[id]; return c ? c.flag + " " + c.name : id; };
+
+  function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2200); }
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  async function api(url, opts) {
+    const r = await fetch(url, opts);
+    let data = {};
+    try { data = await r.json(); } catch (e) {}
+    return { ok: r.ok, status: r.status, data };
+  }
+
+  async function loadTournament() {
+    try {
+      const { data } = await api("/api/tournament");
+      T = data;
+      serverOffset = data.info.now - Date.now();
+      renderCountries();
+      renderHeader();
+      renderStandings($("standingsCard"));
+    } catch (e) {}
+  }
+
+  function renderCountries() {
+    const box = $("countries");
+    if (box.childElementCount) { updateSel(); return; }
+    box.innerHTML = T.countries.map((c) => '<button type="button" class="country" data-id="' + c.id + '"><span class="flag">' + c.flag + '</span><span class="nm">' + esc(c.name) + '</span></button>').join("");
+    box.querySelectorAll(".country").forEach((b) => b.addEventListener("click", () => { country = b.dataset.id; localStorage.setItem("aqc_country", country); updateSel(); }));
+    updateSel();
+  }
+  function updateSel() {
+    $("countries").querySelectorAll(".country").forEach((b) => b.classList.toggle("sel", b.dataset.id === country));
+    const c = cmap()[country];
+    $("pickedLabel").textContent = c ? "دولتك: " + c.flag + " " + c.name : "";
+  }
+
+  function fmt(ms) {
+    if (ms < 0) ms = 0;
+    const s = Math.floor(ms / 1000);
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    const p = (n) => String(n).padStart(2, "0");
+    return (d > 0 ? d + "ي " : "") + p(h) + ":" + p(m) + ":" + p(ss);
+  }
+  function renderHeader() {
+    if (!T) return;
+    const info = T.info;
+    $("stagePill").textContent = info.stage === "ended" ? "انتهت البطولة" : "اليوم " + info.day + " · " + info.stageName;
+    const now = Date.now() + serverOffset;
+    if (info.endsAt) {
+      $("cdLabel").textContent = info.stage === "groups" ? "الوقت المتبقي على نهاية دور المجموعات" : "الوقت المتبقي على نهاية " + info.stageName;
+      $("cdTime").textContent = fmt(info.endsAt - now);
+    } else {
+      $("cdLabel").textContent = "البطل";
+      $("cdTime").textContent = T.bracket.champion ? T.bracket.champion.flag + " " + T.bracket.champion.name : "🏆";
+    }
+    $("cdDays").textContent = "البطولة أسبوع واحد: 4 أيام مجموعات ثم الأدوار الإقصائية";
+    const steps = [["المجموعات", 1, 4], ["ربع النهائي", 5, 5], ["نصف النهائي", 6, 6], ["النهائي", 7, 7]];
+    $("timeline").innerHTML = steps.map(([n, a, b]) => '<div class="' + (info.day >= a && info.day <= b ? "on" : info.day > b ? "done" : "") + '">' + n + (a !== b ? "<br>يوم " + a + "-" + b : "<br>يوم " + a) + "</div>").join("");
+  }
+  setInterval(renderHeader, 1000);
+
+  function tableHtml(rows, opts = {}) {
+    return '<table><thead><tr><th>#</th><th style="text-align:right">الدولة</th><th>لعب</th><th>فوز</th><th>تعادل</th><th>نقاط</th></tr></thead><tbody>' +
+      rows.map((r) => '<tr class="' + (opts.qual && r.qualified ? "qual" : "") + (r.id === country ? " me" : "") + '"><td>' + r.rank + '</td><td class="team">' + r.flag + " " + esc(r.name) + (opts.qual && r.qualified ? '<span class="q-badge">متأهل</span>' : "") + '</td><td>' + r.matches + "</td><td>" + r.wins + "</td><td>" + r.draws + '</td><td><b>' + r.pts + "</b></td></tr>").join("") +
+      "</tbody></table>";
+  }
+  function teamCell(t, provisional) {
+    if (!t) return '<div class="bt tbd">يُحدد لاحقاً</div>';
+    return '<div class="bt" data-id="' + t.id + '">' + "<span>" + t.flag + " " + esc(t.name) + (provisional ? ' <small class="muted">(مؤقت)</small>' : "") + "</span><span>" + (t.stagePts == null ? "" : t.stagePts) + "</span></div>";
+  }
+  function matchHtml(m) {
+    const cell = (t) => {
+      if (!t) return '<div class="bt tbd">يُحدد لاحقاً</div>';
+      return '<div class="bt' + (m.winner === t.id ? " win" : "") + '"><span>' + t.flag + " " + esc(t.name) + (t.provisional ? ' <small class="muted">(مؤقت)</small>' : "") + (m.winner === t.id ? " ✓" : "") + "</span><span>" + (t.stagePts == null ? "" : t.stagePts) + "</span></div>";
+    };
+    return '<div class="bm"><div class="bl"><span>' + m.label + "</span>" + (m.live ? '<span class="live-dot">● جارٍ الآن</span>' : "") + "</div>" + cell(m.a) + cell(m.b) + "</div>";
+  }
+  function renderStandings(el) {
+    if (!T) return;
+    const tabs = [["A", "مجموعة A"], ["B", "مجموعة B"], ["C", "مجموعة C"], ["D", "مجموعة D"], ["all", "الترتيب العام"], ["ko", "الأدوار الإقصائية"]];
+    let body = "";
+    if (tab === "all") body = tableHtml(T.overall);
+    else if (tab === "ko") {
+      const b = T.bracket;
+      body = '<div class="bracket"><div class="bcol"><h3>ربع النهائي' + (b.groupsDone ? "" : ' <small class="muted">— المتأهلون مؤقتون حتى نهاية المجموعات</small>') + "</h3>" + b.qf.map(matchHtml).join("") + "</div>" +
+        '<div class="bcol"><h3>نصف النهائي</h3>' + b.sf.map(matchHtml).join("") + "</div>" +
+        '<div class="bcol"><h3>النهائي</h3>' + matchHtml(b.final) + "</div>" +
+        (b.champion ? '<div class="champ">🏆 بطل كأس العرب للأسئلة: ' + b.champion.flag + " " + esc(b.champion.name) + "</div>" : "") + "</div>" +
+        '<p class="hint">في الأدوار الإقصائية يتواجه كل فريقين حسب نقاطهما التي جمعاها في يوم تلك المرحلة، والأكثر نقاطاً يتأهل.</p>';
+    } else {
+      body = tableHtml(T.groups[tab], { qual: true }) + '<p class="hint">أول دولتين من كل مجموعة تتأهلان إلى ربع النهائي.</p>';
+    }
+    el.innerHTML = '<div class="tabs">' + tabs.map(([k, n]) => '<button class="tab' + (tab === k ? " on" : "") + '" data-t="' + k + '">' + n + "</button>").join("") + "</div>" + body;
+    el.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.t; renderStandings($("standingsCard")); if (!$("screen-result").hidden) renderStandings($("resultStandings")); }));
+  }
+
+  // ---------- play ----------
+  $("playBtn").addEventListener("click", startPlay);
+
+  async function startPlay() {
+    const err = $("homeError");
+    err.hidden = true;
+    if (!country) { err.textContent = "اختر دولتك أولاً"; err.hidden = false; return; }
+    const nick = $("nick").value.trim();
+    localStorage.setItem("aqc_nick", nick);
+    $("playBtn").disabled = true;
+    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, country, nickname: nick }) });
+    $("playBtn").disabled = false;
+    if (!ok) {
+      if (status === 429) err.textContent = "انتظر " + Math.ceil((data.retryAfterMs || 15000) / 1000) + " ثانية قبل المباراة التالية";
+      else err.textContent = data.error || "حدث خطأ، حاول مرة أخرى";
+      err.hidden = false;
+      return;
+    }
+    if (data.status === "match") { handleState(data); return; }
+    const c = cmap()[country];
+    $("searchMe").textContent = c ? c.flag + " " + c.name : "";
+    show("search");
+    poll();
+  }
+
+  function poll() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+      try {
+        const { data } = await api("/api/status?sid=" + encodeURIComponent(sid));
+        if (!handleState(data)) poll();
+      } catch (e) { poll(); }
+    }, 600);
+  }
+
+  // returns true if no further polling needed
+  function handleState(d) {
+    if (!d) return false;
+    if (d.status === "waiting") return false;
+    if (d.status === "playing") { renderQuestion(d); return true; }
+    if (d.status === "waiting_opponent") { show("waitopp"); poll(); return true; }
+    if (d.status === "finished") { renderResult(d); return true; }
+    if (d.status === "idle") { show("home"); return true; }
+    return false;
+  }
+
+  function sideHtml(p, label) {
+    const c = cmap()[p.country] || { flag: "", name: p.country };
+    return '<span class="flag">' + c.flag + "</span> " + esc(c.name) + "<small>" + esc(p.nickname || label) + "</small>";
+  }
+
+  function renderQuestion(d) {
+    show("match");
+    const q = d.question;
+    $("meSide").innerHTML = sideHtml(d.me, "");
+    $("oppSide").innerHTML = sideHtml(d.opponent, "");
+    if (q.index !== curIndex || answered) {
+      curIndex = q.index;
+      answered = false;
+      $("qNum").textContent = (q.index + 1) + "/" + q.total;
+      $("qCat").textContent = q.category;
+      $("qText").textContent = q.text;
+      $("choices").innerHTML = q.choices.map((c, i) => '<button class="choice" data-i="' + i + '">' + esc(c) + "</button>").join("");
+      $("choices").querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => answer(Number(b.dataset.i))));
+    }
+    qDeadline = Date.now() + d.remainingMs;
+    $("oppProgress").textContent = d.mode === "live" ? "منافسك أجاب عن " + d.opponent.answered + " من 5 · مباراة مباشرة 🔴" : "تلعب ضد جولة مسجلة لمنافس من " + (cmap()[d.opponent.country] || {}).name;
+    clearInterval(tickTimer);
+    tickTimer = setInterval(tick, 150);
+    tick();
+  }
+  function tick() {
+    const rem = Math.max(0, qDeadline - Date.now());
+    const sec = Math.ceil(rem / 1000);
+    $("timer").textContent = sec;
+    $("timer").classList.toggle("low", sec <= 3);
+    $("timeFill").style.width = (rem / 10000) * 100 + "%";
+    if (rem <= 0 && !answered) answer(-1);
+  }
+
+  async function answer(choice) {
+    if (answered) return;
+    answered = true;
+    clearInterval(tickTimer);
+    const btns = [...$("choices").querySelectorAll(".choice")];
+    btns.forEach((b) => (b.disabled = true));
+    try {
+      const { data } = await api("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, index: curIndex, choice }) });
+      if (data.feedback) {
+        const ci = data.feedback.correctIndex;
+        if (btns[ci]) btns[ci].classList.add("correct");
+        if (choice >= 0 && choice !== ci && btns[choice]) btns[choice].classList.add("wrong");
+      }
+      setTimeout(() => {
+        answered = false;
+        curIndex = -1;
+        if (data.status === "playing") renderQuestion(data);
+        else if (data.status === "waiting_opponent") { show("waitopp"); poll(); }
+        else if (data.status === "finished") renderResult(data);
+        else poll();
+      }, 1100);
+    } catch (e) {
+      answered = false;
+      poll();
+    }
+  }
+
+  function shareText(outcome, c) {
+    const url = location.origin + "/";
+    const verb = outcome === "win" ? "فزت" : outcome === "draw" ? "تعادلت" : "لعبت";
+    return verb + " لصالح " + c.name + " " + c.flag + " في كأس العرب للأسئلة! ادخل الآن وادعم بلدك 🏆\n" + url;
+  }
+
+  async function renderResult(d) {
+    clearInterval(tickTimer);
+    clearTimeout(pollTimer);
+    show("result");
+    await loadTournament();
+    const r = d.result;
+    const c = cmap()[d.me.country] || { name: d.me.country, flag: "" };
+    const o = cmap()[r.opponent.country] || { name: r.opponent.country, flag: "" };
+    const title = r.outcome === "win" ? "فوز 🎉" : r.outcome === "draw" ? "تعادل 🤝" : "خسارة";
+    const rank = countryRankFresh(c);
+    const kindNote = r.opponent.kind === "live" ? "مباراة مباشرة" : r.opponent.kind === "recorded" ? "ضد جولة مسجلة لمنافس" : "ضد منافس";
+    $("resultCard").innerHTML =
+      '<div class="res-title ' + r.outcome + '">' + title + "</div>" +
+      '<div class="res-pts">' + (r.points > 0 ? "+" + r.points + " نقاط لـ" + esc(c.name) + " " + c.flag : "لم تُضف نقاط هذه المرة") + (r.counted ? "" : " (البطولة انتهت)") + "</div>" +
+      '<div class="duel"><div class="p"><div class="flag">' + c.flag + "</div><b>" + esc(c.name) + '</b><div class="sc">' + r.me.correct + '/5</div><div class="tm">' + (r.me.totalMs / 1000).toFixed(1) + " ث</div></div>" +
+      '<div class="x">ضد<br><small>' + kindNote + "</small></div>" +
+      '<div class="p"><div class="flag">' + o.flag + "</div><b>" + esc(o.name) + '</b><div class="sc">' + r.opponent.correct + '/5</div><div class="tm">' + (r.opponent.totalMs / 1000).toFixed(1) + " ث</div></div></div>" +
+      '<div class="rankbox">' + c.flag + " " + esc(c.name) + " · الترتيب العام: " + rank.overallRank + " من 22 · المجموعة " + rank.group + ": المركز " + rank.groupRank + "<br>مجموع نقاط الدولة: " + rank.totalPoints + "</div>" +
+      '<div class="share-row"><button class="btn gold" id="shareBtn">📤 مشاركة</button><button class="btn ghost" id="shareX">𝕏</button><button class="btn ghost" id="shareWa">واتساب</button></div>' +
+      '<div class="actions"><button class="btn primary" id="againBtn">⚔️ العب مرة أخرى</button><button class="btn ghost" id="homeBtn">الرئيسية</button></div>';
+    $("reviewCard").innerHTML = '<b>مراجعة الأسئلة</b><div class="review">' + r.review.map((x, i) => "<div><span>" + (i + 1) + ". " + esc(x.text) + '</span><span>' + (x.your ? "✅" : "❌") + " " + esc(x.answer) + "</span></div>").join("") + "</div>";
+    renderStandings($("resultStandings"));
+    const text = shareText(r.outcome, c);
+    $("shareBtn").onclick = async () => {
+      if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) {} }
+      try { await navigator.clipboard.writeText(text); toast("تم نسخ نص المشاركة ✅"); } catch (e) { toast(text); }
+    };
+    $("shareX").onclick = () => window.open("https://twitter.com/intent/tweet?text=" + encodeURIComponent(text), "_blank");
+    $("shareWa").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+    $("againBtn").onclick = () => { show("home"); startPlay(); };
+    $("homeBtn").onclick = () => show("home");
+  }
+  function countryRankFresh(c) {
+    const ov = T.overall.find((r) => r.id === c.id);
+    const g = T.groups[c.group].find((r) => r.id === c.id);
+    return { overallRank: ov.rank, totalPoints: ov.total, groupRank: g.rank, group: c.group };
+  }
+
+  loadTournament();
+  setInterval(() => { if (!$("screen-home").hidden) loadTournament(); }, 20000);
+
+  // استئناف مباراة جارية بعد تحديث الصفحة
+  api("/api/status?sid=" + encodeURIComponent(sid)).then(({ data }) => {
+    if (data && (data.status === "playing" || data.status === "waiting_opponent")) handleState(data);
+  }).catch(() => {});
+})();

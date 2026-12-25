@@ -1,0 +1,13 @@
+{
+  "name": "arab-quiz-cup",
+  "version": "1.0.0",
+  "description": "كأس العرب للأسئلة — مسابقة 1 ضد 1 بين الدول العربية",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
