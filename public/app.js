@@ -113,6 +113,18 @@
   // ---------- play ----------
   $("playBtn").addEventListener("click", startPlay);
 
+  // ---------- منع تكرار الأسئلة لكل لاعب ----------
+  function getSeenQids() {
+    try { const a = JSON.parse(localStorage.getItem("aqc_seen_qids") || "[]"); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; } catch (e) { return []; }
+  }
+  function rememberQid(id) {
+    if (!id || typeof id !== "string") return;
+    const a = getSeenQids();
+    if (a.includes(id)) return;
+    a.push(id);
+    try { localStorage.setItem("aqc_seen_qids", JSON.stringify(a.slice(-5000))); } catch (e) {}
+  }
+
   async function startPlay() {
     const err = $("homeError");
     err.hidden = true;
@@ -120,7 +132,7 @@
     const nick = $("nick").value.trim();
     localStorage.setItem("aqc_nick", nick);
     $("playBtn").disabled = true;
-    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, country, nickname: nick }) });
+    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, country, nickname: nick, excludeIds: getSeenQids() }) });
     $("playBtn").disabled = false;
     if (!ok) {
       if (status === 429) err.textContent = "انتظر " + Math.ceil((data.retryAfterMs || 15000) / 1000) + " ثانية قبل المباراة التالية";
@@ -172,6 +184,7 @@
       $("qNum").textContent = (q.index + 1) + "/" + q.total;
       $("qCat").textContent = q.category;
       $("qText").textContent = q.text;
+      rememberQid(q.qid);
       $("choices").innerHTML = q.choices.map((c, i) => '<button class="choice" data-i="' + i + '">' + esc(c) + "</button>").join("");
       $("choices").querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => answer(Number(b.dataset.i))));
     }

@@ -263,11 +263,30 @@ function cleanNick(n) {
   n = String(n || "").replace(/[<>&"'`]/g, "").trim().slice(0, 20);
   return n || "ضيف";
 }
-function pickQuestions(sid) {
+// معرّف ثابت لكل سؤال مشتق من نصه (يبقى كما هو حتى لو تغيّر ترتيب البنك)
+const QID = BANK.map((q) => crypto.createHash("sha1").update(q[0]).digest("hex").slice(0, 10));
+const QID_INDEX = new Map(QID.map((id, i) => [id, i]));
+function cleanExclude(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((x) => typeof x === "string" && QID_INDEX.has(x)).slice(-5000);
+}
+
+function pickQuestions(sid, excludeIds) {
   const recent = new Set(recentBySession.get(sid) || []);
   const idx = BANK.map((_, i) => i);
   for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-  const fresh = idx.filter((i) => !recent.has(i));
+  // منع التكرار لكل لاعب: استبعاد الأسئلة التي رآها من قبل (excludeIds من المتصفح + ذاكرة الجلسة)
+  const excluded = new Set(cleanExclude(excludeIds));
+  const unseen = idx.filter((i) => !excluded.has(QID[i]));
+  let fresh = unseen.filter((i) => !recent.has(i));
+  // إذا لم يبقَ عدد كافٍ من الأسئلة غير المرئية، نبدأ دورة جديدة بالأسئلة المستبعدة فقط
+  const wrapped = unseen.length < QUESTIONS_PER_MATCH;
+  if (wrapped) {
+    const rest = idx.filter((i) => !fresh.includes(i));
+    fresh = fresh.concat(rest);
+  } else if (fresh.length < QUESTIONS_PER_MATCH) {
+    fresh = unseen;
+  }
   // مزيج يميل للصعوبة: لكل سؤال 10% سهل، 55% متوسط، 35% صعب (مع بدائل إذا نفدت فئة)
   const diff = (i) => BANK[i][4] || "m";
   const chosen = [];
@@ -298,7 +317,7 @@ function pickQuestions(sid) {
 function questionView(match, i) {
   const q = BANK[match.qids[i]];
   const order = match.orders[i];
-  return { index: i, total: QUESTIONS_PER_MATCH, text: q[0], category: q[3], choices: order.map((k) => q[1][k]), timeMs: QUESTION_MS };
+  return { index: i, total: QUESTIONS_PER_MATCH, qid: QID[match.qids[i]], text: q[0], category: q[3], choices: order.map((k) => q[1][k]), timeMs: QUESTION_MS };
 }
 function correctChoice(match, i) {
   const q = BANK[match.qids[i]];
@@ -308,8 +327,8 @@ function newPlayer(sid, country, nickname, ip) {
   return { sid, country, nickname, ip, answers: [], idx: 0, qStart: null, done: false, correct: 0, totalMs: 0 };
 }
 
-function createMatch(mode, players, opponentMeta) {
-  const { qids, orders } = pickQuestions(players[0].sid);
+function createMatch(mode, players, opponentMeta, excludeIds) {
+  const { qids, orders } = pickQuestions(players[0].sid, excludeIds);
   const m = {
     id: rid(), mode, qids, orders, createdAt: Date.now(), players,
     opponent: opponentMeta || null, finished: false, result: null, scored: false,
@@ -346,7 +365,7 @@ function pickAsyncOpponent(country, sid) {
 function startAsync(entry) {
   const p = newPlayer(entry.sid, entry.country, entry.nickname, entry.ip);
   const opp = pickAsyncOpponent(entry.country, entry.sid);
-  return createMatch("async", [p], opp);
+  return createMatch("async", [p], opp, entry.excludeIds || []);
 }
 
 function tryMatchmake() {
@@ -359,7 +378,8 @@ function tryMatchmake() {
     const j = queue.findIndex((b, k) => k !== i && !b.matchId && b.country !== a.country && b.sid !== a.sid);
     if (j >= 0) {
       const b = queue[j];
-      const m = createMatch("live", [newPlayer(a.sid, a.country, a.nickname, a.ip), newPlayer(b.sid, b.country, b.nickname, b.ip)]);
+      const union = [...new Set([...(a.excludeIds || []), ...(b.excludeIds || [])])];
+      const m = createMatch("live", [newPlayer(a.sid, a.country, a.nickname, a.ip), newPlayer(b.sid, b.country, b.nickname, b.ip)], null, union);
       a.matchId = m.id; b.matchId = m.id;
     }
   }
@@ -471,7 +491,8 @@ function playerState(m, p) {
         me: { correct: p.correct, totalMs: p.totalMs, answers: p.answers },
         opponent: res.opp,
         rank: countryRank(p.country),
-        review: m.qids.map((qid, i) => ({ text: BANK[qid][0], answer: BANK[qid][1][BANK[qid][2]], your: p.answers[i] ? p.answers[i].ok : false })),
+        review: m.qids.map((qid, i) => ({ qid: QID[qid], text: BANK[qid][0], answer: BANK[qid][1][BANK[qid][2]], your: p.answers[i] ? p.answers[i].ok : false })),
+        qids: m.qids.map((qid) => QID[qid]),
         counted: dayNow() <= 7,
       },
     };
@@ -491,7 +512,7 @@ function validSid(s) { return typeof s === "string" && /^[a-zA-Z0-9-]{8,64}$/.te
 // ---------- app ----------
 const app = express();
 app.set("trust proxy", true);
-app.use(express.json({ limit: "20kb" }));
+app.use(express.json({ limit: "120kb" }));
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
 app.get("/healthz", (req, res) => res.status(200).send("OK"));
@@ -531,7 +552,7 @@ app.post("/api/play", (req, res) => {
 
   sessions.set(sessionId, { ...(sess || {}), lastStart: now, matchId: null });
   ipLast.set(ip, now);
-  queue.push({ sid: sessionId, country, nickname, ip, joinedAt: now, lastSeen: now, matchId: null });
+  queue.push({ sid: sessionId, country, nickname, ip, joinedAt: now, lastSeen: now, matchId: null, excludeIds: cleanExclude(req.body.excludeIds) });
   tryMatchmake();
   res.json({ status: "waiting" });
 });
