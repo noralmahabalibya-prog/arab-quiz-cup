@@ -554,7 +554,7 @@ function playerState(m, p) {
 function getIp(req) {
   return req.ip || req.socket.remoteAddress || "unknown";
 }
-let ipDiagLeft = process.env.RENDER ? 12 : 0;
+let ipDiagLeft = process.env.RENDER ? 60 : 0;
 function ipDiag(req) {
   if (ipDiagLeft <= 0) return;
   ipDiagLeft--;
