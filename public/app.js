@@ -3,8 +3,8 @@
   const screens = ["home", "search", "match", "waitopp", "result"];
   function show(name) { screens.forEach((s) => { $("screen-" + s).hidden = s !== name; }); window.scrollTo(0, 0); }
 
-  let sid = localStorage.getItem("aqc_sid");
-  if (!sid) { sid = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)); localStorage.setItem("aqc_sid", sid); }
+  // الجلسة الآن كوكي موقّع من السيرفر (HttpOnly) يُرسل تلقائياً مع كل طلب
+  try { localStorage.removeItem("aqc_sid"); } catch (e) {}
   let country = localStorage.getItem("aqc_country") || "";
   $("nick").value = localStorage.getItem("aqc_nick") || "";
 
@@ -132,9 +132,11 @@
     const nick = $("nick").value.trim();
     localStorage.setItem("aqc_nick", nick);
     $("playBtn").disabled = true;
-    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, country, nickname: nick, excludeIds: getSeenQids() }) });
+    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ country, nickname: nick, excludeIds: getSeenQids() }) });
     $("playBtn").disabled = false;
     if (!ok) {
+      if (status === 401 && data.sessionReset && !startPlay._retried) { startPlay._retried = true; $("playBtn").disabled = false; return startPlay(); }
+      startPlay._retried = false;
       if (status === 429) err.textContent = "انتظر " + Math.ceil((data.retryAfterMs || 15000) / 1000) + " ثانية قبل المباراة التالية";
       else err.textContent = data.error || "حدث خطأ، حاول مرة أخرى";
       err.hidden = false;
@@ -151,7 +153,7 @@
     clearTimeout(pollTimer);
     pollTimer = setTimeout(async () => {
       try {
-        const { data } = await api("/api/status?sid=" + encodeURIComponent(sid));
+        const { data } = await api("/api/status");
         if (!handleState(data)) poll();
       } catch (e) { poll(); }
     }, 600);
@@ -210,11 +212,20 @@
     const btns = [...$("choices").querySelectorAll(".choice")];
     btns.forEach((b) => (b.disabled = true));
     try {
-      const { data } = await api("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, index: curIndex, choice }) });
+      const { data } = await api("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ index: curIndex, choice }) });
+      if (data.tooFast) {
+        // إجابة أسرع من الحد البشري: السيرفر لم يسجّلها، نعيد تفعيل الخيارات
+        toast(data.error || "إجابة سريعة جداً، خذ وقتك في القراءة!");
+        answered = false;
+        btns.forEach((b) => (b.disabled = false));
+        clearInterval(tickTimer);
+        tickTimer = setInterval(tick, 150);
+        return;
+      }
+      if (data.sessionReset) { answered = false; poll(); return; }
       if (data.feedback) {
-        const ci = data.feedback.correctIndex;
-        if (btns[ci]) btns[ci].classList.add("correct");
-        if (choice >= 0 && choice !== ci && btns[choice]) btns[choice].classList.add("wrong");
+        // لا يرسل السيرفر الإجابة الصحيحة أثناء اللعب: نلوّن اختيار اللاعب فقط
+        if (choice >= 0 && btns[choice]) btns[choice].classList.add(data.feedback.ok ? "correct" : "wrong");
       }
       setTimeout(() => {
         answered = false;
@@ -272,12 +283,12 @@
     const r = d.result;
     const c = cmap()[d.me.country] || { name: d.me.country, flag: "" };
     const o = cmap()[r.opponent.country] || { name: r.opponent.country, flag: "" };
-    const title = r.outcome === "win" ? "فوز 🎉" : r.outcome === "draw" ? "تعادل 🤝" : "خسارة";
+    const title = r.outcome === "void" ? "لم تُحتسب الجولة ⚠️" : r.outcome === "win" ? "فوز 🎉" : r.outcome === "draw" ? "تعادل 🤝" : "خسارة";
     const rank = countryRankFresh(c);
     const kindNote = r.opponent.kind === "live" ? "مباراة مباشرة" : r.opponent.kind === "recorded" ? "ضد جولة مسجلة لمنافس" : "ضد منافس";
     $("resultCard").innerHTML =
       '<div class="res-title ' + r.outcome + '">' + title + "</div>" +
-      '<div class="res-pts">' + (r.points > 0 ? "+" + r.points + " نقاط لـ" + esc(c.name) + " " + c.flag : "لم تُضف نقاط هذه المرة") + (r.counted ? "" : " (البطولة انتهت)") + "</div>" +
+      '<div class="res-pts">' + (r.voided ? esc(r.voidMessage || "لم تُحتسب هذه الجولة") : r.points > 0 ? "+" + r.points + " نقاط لـ" + esc(c.name) + " " + c.flag : "لم تُضف نقاط هذه المرة") + (r.counted ? "" : " (البطولة انتهت)") + "</div>" +
       '<div class="duel"><div class="p"><div class="flag">' + c.flag + "</div><b>" + esc(c.name) + '</b><div class="sc">' + r.me.correct + '/5</div><div class="tm">' + (r.me.totalMs / 1000).toFixed(1) + " ث</div></div>" +
       '<div class="x">ضد<br><small>' + kindNote + "</small></div>" +
       '<div class="p"><div class="flag">' + o.flag + "</div><b>" + esc(o.name) + '</b><div class="sc">' + r.opponent.correct + '/5</div><div class="tm">' + (r.opponent.totalMs / 1000).toFixed(1) + " ث</div></div></div>" +
@@ -307,7 +318,7 @@
   setInterval(() => { if (!$("screen-home").hidden) loadTournament(); }, 20000);
 
   // استئناف مباراة جارية بعد تحديث الصفحة
-  api("/api/status?sid=" + encodeURIComponent(sid)).then(({ data }) => {
+  api("/api/status").then(({ data }) => {
     if (data && (data.status === "playing" || data.status === "waiting_opponent")) handleState(data);
   }).catch(() => {});
 })();

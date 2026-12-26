@@ -17,6 +17,11 @@ const QUESTION_MS = 10000;
 const GRACE_MS = 1500;
 const MATCHMAKING_MS = 3000;
 const COOLDOWN_MS = 15000;
+// حماية من البوتات: أقل زمن بشري مقبول
+const MIN_ANSWER_MS = 1200; // أي إجابة أسرع من 1.2 ثانية تُرفض
+const MIN_ROUND_MS = 6500; // أي جولة كاملة أسرع من 6.5 ثانية تُعتبر غير بشرية ولا تُحتسب
+const DAILY_MATCH_CAP = 50; // حد المباريات اليومي لكل IP حقيقي
+const FAST_ERROR = "إجابة سريعة جداً، خذ وقتك في القراءة!";
 
 const COUNTRIES = [
   ["ly", "ليبيا", "🇱🇾", "A"], ["eg", "مصر", "🇪🇬", "A"], ["tn", "تونس", "🇹🇳", "A"],
@@ -35,7 +40,7 @@ const GROUPS = ["A", "B", "C", "D"];
 // الأولوية: PostgreSQL إذا كان DATABASE_URL مضبوطاً (مخطط معزول arab_quiz_cup)، وإلا ملف JSON محلي.
 const DATABASE_URL = (process.env.DATABASE_URL || "").trim();
 const PG_SCHEMA = "arab_quiz_cup";
-let state = { log: [], rounds: [] };
+let state = { log: [], rounds: [], meta: {} };
 let pgPool = null;
 let storageBackend = "json";
 
@@ -45,6 +50,7 @@ function loadFromFile() {
       const loaded = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
       if (Array.isArray(loaded.log)) state.log = loaded.log;
       if (Array.isArray(loaded.rounds)) state.rounds = loaded.rounds;
+      if (loaded.meta && typeof loaded.meta === "object") state.meta = loaded.meta;
       return true;
     }
   } catch (e) {
@@ -82,16 +88,18 @@ async function initPostgres() {
     rounds jsonb NOT NULL DEFAULT '[]'::jsonb,
     updated_at timestamptz NOT NULL DEFAULT now()
   )`);
-  const r = await pgPool.query(`SELECT log, rounds FROM ${PG_SCHEMA}.state WHERE id = 1`);
+  await pgPool.query(`ALTER TABLE ${PG_SCHEMA}.state ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL DEFAULT '{}'::jsonb`);
+  const r = await pgPool.query(`SELECT log, rounds, meta FROM ${PG_SCHEMA}.state WHERE id = 1`);
   if (r.rows.length) {
     if (Array.isArray(r.rows[0].log)) state.log = r.rows[0].log;
     if (Array.isArray(r.rows[0].rounds)) state.rounds = r.rows[0].rounds;
+    if (r.rows[0].meta && typeof r.rows[0].meta === "object" && !Array.isArray(r.rows[0].meta)) state.meta = r.rows[0].meta;
   } else {
     // أول تشغيل: انقل أي بيانات موجودة في الملف المحلي إن وجدت
     loadFromFile();
     await pgPool.query(
-      `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds) VALUES (1, $1::jsonb, $2::jsonb) ON CONFLICT (id) DO NOTHING`,
-      [JSON.stringify(state.log), JSON.stringify(state.rounds)]
+      `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds, meta) VALUES (1, $1::jsonb, $2::jsonb, $3::jsonb) ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify(state.log), JSON.stringify(state.rounds), JSON.stringify(state.meta || {})]
     );
   }
   storageBackend = "postgres";
@@ -107,9 +115,9 @@ async function writePostgres() {
   pgWriting = true;
   try {
     await pgPool.query(
-      `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds, updated_at) VALUES (1, $1::jsonb, $2::jsonb, now())
-       ON CONFLICT (id) DO UPDATE SET log = EXCLUDED.log, rounds = EXCLUDED.rounds, updated_at = now()`,
-      [JSON.stringify(state.log), JSON.stringify(state.rounds)]
+      `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds, meta, updated_at) VALUES (1, $1::jsonb, $2::jsonb, $3::jsonb, now())
+       ON CONFLICT (id) DO UPDATE SET log = EXCLUDED.log, rounds = EXCLUDED.rounds, meta = EXCLUDED.meta, updated_at = now()`,
+      [JSON.stringify(state.log), JSON.stringify(state.rounds), JSON.stringify(state.meta || {})]
     );
   } catch (e) {
     console.error("pg save failed:", e.message);
@@ -131,9 +139,9 @@ async function flushPostgres() {
   if (pgPool && storageBackend === "postgres") {
     try {
       await pgPool.query(
-        `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds, updated_at) VALUES (1, $1::jsonb, $2::jsonb, now())
-         ON CONFLICT (id) DO UPDATE SET log = EXCLUDED.log, rounds = EXCLUDED.rounds, updated_at = now()`,
-        [JSON.stringify(state.log), JSON.stringify(state.rounds)]
+        `INSERT INTO ${PG_SCHEMA}.state (id, log, rounds, meta, updated_at) VALUES (1, $1::jsonb, $2::jsonb, $3::jsonb, now())
+         ON CONFLICT (id) DO UPDATE SET log = EXCLUDED.log, rounds = EXCLUDED.rounds, meta = EXCLUDED.meta, updated_at = now()`,
+        [JSON.stringify(state.log), JSON.stringify(state.rounds), JSON.stringify(state.meta || {})]
       );
     } catch (e) { console.error("pg flush failed:", e.message); }
   }
@@ -324,7 +332,7 @@ function correctChoice(match, i) {
   return match.orders[i].indexOf(q[2]);
 }
 function newPlayer(sid, country, nickname, ip) {
-  return { sid, country, nickname, ip, answers: [], idx: 0, qStart: null, done: false, correct: 0, totalMs: 0 };
+  return { sid, country, nickname, ip, ipHash: hashIp(ip), answers: [], idx: 0, qStart: null, done: false, correct: 0, totalMs: 0, rejectedFast: 0, voided: false };
 }
 
 function createMatch(mode, players, opponentMeta, excludeIds) {
@@ -339,7 +347,7 @@ function createMatch(mode, players, opponentMeta, excludeIds) {
 }
 
 function pickAsyncOpponent(country, sid) {
-  const pool = state.rounds.filter((r) => r.country !== country && r.sid !== sid && (r.used || 0) < 3);
+  const pool = state.rounds.filter((r) => r.country !== country && r.sid !== sid && (r.used || 0) < 3 && !isBotRound(r));
   if (pool.length) {
     const r = pool[Math.floor(Math.random() * Math.min(pool.length, 40))];
     r.used = (r.used || 0) + 1;
@@ -418,7 +426,7 @@ function recordAnswer(m, p, choice, ms) {
   p.idx++;
   p.qStart = null;
   if (p.idx >= QUESTIONS_PER_MATCH) p.done = true;
-  return { ok, correctIndex: ci };
+  return { ok };
 }
 
 function outcome(aCorrect, aMs, bCorrect, bMs) {
@@ -432,29 +440,66 @@ function dayNow() {
   return d;
 }
 
+function roundVoidReason(p) {
+  const answered = p.answers.filter((a) => a.choice !== -1);
+  if (p.totalMs < MIN_ROUND_MS) return "round_under_" + MIN_ROUND_MS + "ms";
+  if (answered.length >= 3 && answered.some((a) => a.ms < MIN_ANSWER_MS)) return "answer_under_" + MIN_ANSWER_MS + "ms";
+  if (answered.length >= 3) {
+    const avg = answered.reduce((t, a) => t + a.ms, 0) / answered.length;
+    if (avg < MIN_ANSWER_MS) return "avg_under_" + MIN_ANSWER_MS + "ms";
+  }
+  return null;
+}
+
+function recordTelemetry(p, m, res, flagged, reason) {
+  if (!state.meta || typeof state.meta !== "object") state.meta = {};
+  const list = Array.isArray(state.meta.telemetry) ? state.meta.telemetry : [];
+  list.push({
+    t: Date.now(), ip: p.ipHash || null, sid: String(p.sid || "").slice(0, 8), country: p.country, nickname: p.nickname,
+    mode: m.mode, correct: p.correct, totalMs: p.totalMs, perQ: p.answers.map((x) => x.ms),
+    rejectedFast: p.rejectedFast || 0, result: res ? res.r : null, flagged: Boolean(flagged), reason: reason || null,
+  });
+  state.meta.telemetry = list.slice(-1000);
+}
+
 function finalize(m) {
   if (m.finished) return;
   if (!m.players.every((p) => p.done)) return;
   m.finished = true;
   m.finishedAt = Date.now();
   const day = dayNow();
+  // فحص مكافحة الغش: الجولات غير البشرية لا تُحتسب ولا تُحفظ كخصم مسجل
+  for (const p of m.players) {
+    const why = roundVoidReason(p);
+    if (why) { p.voided = true; p.voidReason = why; }
+  }
   const results = {};
   if (m.mode === "live") {
     const [a, b] = m.players;
-    const ra = outcome(a.correct, a.totalMs, b.correct, b.totalMs);
-    const rb = ra === "win" ? "loss" : ra === "loss" ? "win" : "draw";
+    let ra = outcome(a.correct, a.totalMs, b.correct, b.totalMs);
+    let rb = ra === "win" ? "loss" : ra === "loss" ? "win" : "draw";
+    if (a.voided) ra = "void";
+    if (b.voided) rb = "void";
+    if (a.voided && !b.voided) rb = "win";
+    if (b.voided && !a.voided) ra = "win";
     results[a.sid] = { r: ra, opp: { country: b.country, nickname: b.nickname, correct: b.correct, totalMs: b.totalMs, kind: "live" } };
     results[b.sid] = { r: rb, opp: { country: a.country, nickname: a.nickname, correct: a.correct, totalMs: a.totalMs, kind: "live" } };
   } else {
     const a = m.players[0];
     const o = m.opponent;
-    const ra = outcome(a.correct, a.totalMs, o.correct, o.totalMs);
+    const ra = a.voided ? "void" : outcome(a.correct, a.totalMs, o.correct, o.totalMs);
     results[a.sid] = { r: ra, opp: { country: o.country, nickname: o.nickname, correct: o.correct, totalMs: o.totalMs, kind: o.kind } };
   }
   for (const p of m.players) {
     const res = results[p.sid];
     const pts = res.r === "win" ? 10 : res.r === "draw" ? 3 : 0;
     res.points = pts;
+    res.voided = Boolean(p.voided);
+    recordTelemetry(p, m, res, p.voided, p.voidReason);
+    if (p.voided) {
+      console.log("anticheat: voided round country=" + p.country + " nick=" + JSON.stringify(p.nickname) + " correct=" + p.correct + " totalMs=" + p.totalMs + " reason=" + p.voidReason);
+      continue;
+    }
     if (day <= 7) state.log.push({ t: Date.now(), day, c: p.country, pts, r: res.r, correct: p.correct });
     // تسجيل الجولة كخصم مسجل لاحقاً
     state.rounds.push({ sid: p.sid, country: p.country, nickname: p.nickname, correct: p.correct, totalMs: p.totalMs, perQ: p.answers.map((x) => ({ ok: x.ok, ms: x.ms })), used: 0, t: Date.now() });
@@ -493,7 +538,9 @@ function playerState(m, p) {
         rank: countryRank(p.country),
         review: m.qids.map((qid, i) => ({ qid: QID[qid], text: BANK[qid][0], answer: BANK[qid][1][BANK[qid][2]], your: p.answers[i] ? p.answers[i].ok : false })),
         qids: m.qids.map((qid) => QID[qid]),
-        counted: dayNow() <= 7,
+        counted: dayNow() <= 7 && !res.voided,
+        voided: Boolean(res.voided),
+        voidMessage: res.voided ? "لم تُحتسب هذه الجولة: زمن الإجابات أسرع من الحد البشري الطبيعي." : null,
       },
     };
   }
@@ -502,16 +549,102 @@ function playerState(m, p) {
   return { ...base, status: "playing", question: questionView(m, p.idx), remainingMs: Math.max(0, QUESTION_MS - (Date.now() - p.qStart)) };
 }
 
+// req.ip يحترم trust proxy: على Render (خلف بروكسي واحد) هو IP العميل الحقيقي الذي أضافه البروكسي،
+// ولا يمكن تزويره بترويسة X-Forwarded-For يرسلها العميل. محلياً لا نثق بأي بروكسي.
 function getIp(req) {
-  const xf = req.headers["x-forwarded-for"];
-  if (xf) return String(xf).split(",")[0].trim();
-  return req.socket.remoteAddress || "unknown";
+  return req.ip || req.socket.remoteAddress || "unknown";
 }
 function validSid(s) { return typeof s === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(s); }
 
+// ---------- anti-cheat helpers ----------
+function isBotRound(r) {
+  if (!r) return true;
+  if (/kanha/i.test(String(r.nickname || ""))) return true;
+  if (typeof r.totalMs === "number" && r.totalMs < MIN_ROUND_MS) return true;
+  return false;
+}
+const SESSION_SECRET = (() => {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) return process.env.SESSION_SECRET.trim();
+  // بديل ثابت مشتق من DATABASE_URL حتى تبقى الجلسات صالحة بعد إعادة تشغيل Render
+  const base = DATABASE_URL || "arab-quiz-cup-local-dev";
+  return crypto.createHash("sha256").update("aqc-session-v1|" + base).digest("hex");
+})();
+function hashIp(ip) {
+  return crypto.createHmac("sha256", SESSION_SECRET).update("ip:" + String(ip || "")).digest("hex").slice(0, 16);
+}
+const COOKIE_NAME = "aqc_sid";
+function signSid(sid) {
+  return crypto.createHmac("sha256", SESSION_SECRET).update("sid:" + sid).digest("base64url");
+}
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers.cookie;
+  if (!raw) return out;
+  for (const part of String(raw).split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    let v = part.slice(i + 1).trim();
+    try { v = decodeURIComponent(v); } catch (e) {}
+    out[k] = v;
+  }
+  return out;
+}
+function readSignedSid(req) {
+  const v = parseCookies(req)[COOKIE_NAME];
+  if (!v || typeof v !== "string") return null;
+  const dot = v.lastIndexOf(".");
+  if (dot < 0) return null;
+  const sid = v.slice(0, dot), sig = v.slice(dot + 1);
+  if (!validSid(sid)) return null;
+  const expected = signSid(sid);
+  const a = Buffer.from(sig), b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return sid;
+}
+function issueSession(req, res) {
+  const sid = crypto.randomUUID();
+  const secure = Boolean(process.env.RENDER) || req.secure || String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
+  res.cookie(COOKIE_NAME, sid + "." + signSid(sid), {
+    httpOnly: true, sameSite: "lax", path: "/", secure, maxAge: 365 * 24 * 60 * 60 * 1000,
+  });
+  return sid;
+}
+function sessionCookieMiddleware(req, res, next) {
+  if ((req.method === "GET" || req.method === "HEAD") && !readSignedSid(req)) issueSession(req, res);
+  next();
+}
+function requireSession(req, res) {
+  const sid = readSignedSid(req);
+  if (!sid) {
+    issueSession(req, res);
+    res.status(401).json({ error: "انتهت الجلسة، حاول مرة أخرى", sessionReset: true });
+    return null;
+  }
+  return sid;
+}
+
+// الحد اليومي لكل IP (يُحفظ في meta حتى لا يُصفَّر عند إعادة التشغيل)
+function libyaDayKey(now = Date.now()) {
+  return new Date(now + 2 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+function dailyCount(ip, now = Date.now()) {
+  const d = state.meta && state.meta.daily;
+  if (!d || d.day !== libyaDayKey(now)) return 0;
+  return (d.counts && d.counts[hashIp(ip)]) || 0;
+}
+function bumpDaily(ip, now = Date.now()) {
+  if (!state.meta || typeof state.meta !== "object") state.meta = {};
+  const key = libyaDayKey(now);
+  if (!state.meta.daily || state.meta.daily.day !== key) state.meta.daily = { day: key, counts: {} };
+  const h = hashIp(ip);
+  state.meta.daily.counts[h] = (state.meta.daily.counts[h] || 0) + 1;
+}
+
 // ---------- app ----------
 const app = express();
-app.set("trust proxy", true);
+app.set("trust proxy", process.env.RENDER ? 1 : false);
+app.use(sessionCookieMiddleware);
 app.use(express.json({ limit: "120kb" }));
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
@@ -527,8 +660,9 @@ app.get("/api/storage", async (req, res) => {
 app.get("/api/tournament", (req, res) => res.json(tournamentPayload()));
 
 app.post("/api/play", (req, res) => {
-  const { sessionId, country } = req.body || {};
-  if (!validSid(sessionId)) return res.status(400).json({ error: "جلسة غير صالحة" });
+  const { country } = req.body || {};
+  const sessionId = requireSession(req, res);
+  if (!sessionId) return;
   if (!CMAP[country]) return res.status(400).json({ error: "اختر دولتك أولاً" });
   const nickname = cleanNick(req.body.nickname);
   const ip = getIp(req);
@@ -549,17 +683,23 @@ app.post("/api/play", (req, res) => {
   const lastI = ipLast.get(ip) || 0;
   const wait = Math.max(COOLDOWN_MS - (now - lastS), COOLDOWN_MS - (now - lastI));
   if (wait > 0) return res.status(429).json({ error: "انتظر قليلاً قبل المباراة التالية", retryAfterMs: wait });
+  if (dailyCount(ip, now) >= DAILY_MATCH_CAP) {
+    return res.status(429).json({ error: "وصلت للحد اليومي من المباريات (" + DAILY_MATCH_CAP + " مباراة). عُد غداً!", dailyLimit: true, retryAfterMs: 60 * 60 * 1000 });
+  }
 
   sessions.set(sessionId, { ...(sess || {}), lastStart: now, matchId: null });
   ipLast.set(ip, now);
+  bumpDaily(ip, now);
+  save();
   queue.push({ sid: sessionId, country, nickname, ip, joinedAt: now, lastSeen: now, matchId: null, excludeIds: cleanExclude(req.body.excludeIds) });
   tryMatchmake();
   res.json({ status: "waiting" });
 });
 
 app.get("/api/status", (req, res) => {
-  const sid = String(req.query.sid || "");
-  if (!validSid(sid)) return res.status(400).json({ error: "جلسة غير صالحة" });
+  // الجلسة من الكوكي الموقّع فقط؛ أي sid في الرابط يُتجاهل
+  const sid = readSignedSid(req);
+  if (!sid) return res.json({ status: "idle" });
   tryMatchmake();
   const q = queue.find((x) => x.sid === sid);
   if (q) {
@@ -578,9 +718,10 @@ app.get("/api/status", (req, res) => {
 });
 
 app.post("/api/answer", (req, res) => {
-  const { sessionId, index } = req.body || {};
+  const { index } = req.body || {};
   let { choice } = req.body || {};
-  if (!validSid(sessionId)) return res.status(400).json({ error: "جلسة غير صالحة" });
+  const sessionId = requireSession(req, res);
+  if (!sessionId) return;
   const sess = sessions.get(sessionId);
   if (!sess || !sess.matchId || !matches.has(sess.matchId)) return res.status(404).json({ error: "لا توجد مباراة" });
   const m = matches.get(sess.matchId);
@@ -593,6 +734,12 @@ app.post("/api/answer", (req, res) => {
   const elapsed = Date.now() - p.qStart;
   choice = Number.isInteger(choice) ? choice : -1;
   if (elapsed > QUESTION_MS + GRACE_MS) choice = -1;
+  // رفض الإجابات الأسرع من الحد البشري (لا تُحتسب ولا ينتقل السؤال)
+  if (choice !== -1 && elapsed < MIN_ANSWER_MS) {
+    p.rejectedFast = (p.rejectedFast || 0) + 1;
+    console.log("anticheat: rejected fast answer country=" + p.country + " nick=" + JSON.stringify(p.nickname) + " elapsed=" + elapsed + "ms");
+    return res.status(422).json({ error: FAST_ERROR, tooFast: true, retryAfterMs: MIN_ANSWER_MS - elapsed });
+  }
   const fb = recordAnswer(m, p, choice, Math.min(elapsed, QUESTION_MS));
   finalize(m);
   res.json({ feedback: fb, timedOut: choice === -1, ...playerState(m, p) });
@@ -610,6 +757,56 @@ setInterval(() => {
   for (const [sid, s] of sessions) if (now - (s.lastStart || 0) > 60 * 60 * 1000) sessions.delete(sid);
 }, 1000).unref();
 
+// ---------- one-time migrations ----------
+function kmSummary() {
+  const st = computeStats().km;
+  return { points: st.total, wins: st.wins, draws: st.draws, losses: st.losses, matches: st.matches, correct: st.correct };
+}
+function analyzeState() {
+  const log = state.log;
+  const byCountry = {};
+  for (const e of log) {
+    if (!e || !e.c) continue;
+    const b = byCountry[e.c] || (byCountry[e.c] = { own: 0, ownWin: 0, ownDraw: 0, ownLoss: 0, ghostWin: 0, ghostDraw: 0, ownCorrectHist: [0, 0, 0, 0, 0, 0], own5Wins: 0 });
+    if (e.ghost) { if (e.r === "win") b.ghostWin++; else if (e.r === "draw") b.ghostDraw++; }
+    else {
+      b.own++;
+      if (e.r === "win") b.ownWin++; else if (e.r === "draw") b.ownDraw++; else b.ownLoss++;
+      const c = Math.max(0, Math.min(5, e.correct || 0));
+      b.ownCorrectHist[c]++;
+      if (c === 5 && e.r === "win") b.own5Wins++;
+    }
+  }
+  const roundsBy = {};
+  for (const r of state.rounds) {
+    const k = r.country + "|" + String(r.nickname || "");
+    const b = roundsBy[k] || (roundsBy[k] = { n: 0, fast: 0, perfect: 0, minMs: Infinity, used: 0 });
+    b.n++; if (r.totalMs < MIN_ROUND_MS) b.fast++; if (r.correct === 5) b.perfect++; b.minMs = Math.min(b.minMs, r.totalMs); b.used += r.used || 0;
+  }
+  // توزيع زمني لإدخالات جزر القمر (لكل ساعة)
+  const kmHours = {};
+  for (const e of log) {
+    if (!e || e.c !== "km") continue;
+    const h = new Date((e.t || 0) + 2 * 3600 * 1000).toISOString().slice(0, 13);
+    const b = kmHours[h] || (kmHours[h] = { ownWin: 0, ownLoss: 0, ownOther: 0, ghost: 0, own5: 0 });
+    if (e.ghost) b.ghost++;
+    else if (e.r === "win") b.ownWin++; else if (e.r === "loss") b.ownLoss++; else b.ownOther++;
+    if (!e.ghost && e.correct === 5) b.own5++;
+  }
+  const kanha = state.rounds.filter((r) => /kanha/i.test(String(r.nickname || ""))).map((r) => ({ country: r.country, nickname: r.nickname, correct: r.correct, totalMs: r.totalMs, used: r.used, perQ: (r.perQ || []).map((x) => x.ms) }));
+  return { logLen: log.length, roundsLen: state.rounds.length, km: kmSummary(), byCountry, roundsBy, kmHours, kanha };
+}
+function runMigrations() {
+  if (!state.meta || typeof state.meta !== "object") state.meta = {};
+  if (!state.meta.migrations || typeof state.meta.migrations !== "object") state.meta.migrations = {};
+  const mig = state.meta.migrations;
+  if (!mig.audit_20261226) {
+    try { console.log("AUDIT_20261226 " + JSON.stringify(analyzeState())); } catch (e) { console.error("audit failed:", e.message); }
+    mig.audit_20261226 = { at: Date.now() };
+    save();
+  }
+}
+
 async function main() {
   if (DATABASE_URL) {
     try { await initPostgres(); }
@@ -622,6 +819,7 @@ async function main() {
     loadFromFile();
     console.log("storage: json file (DATABASE_URL not set)");
   }
+  runMigrations();
   app.listen(PORT, "0.0.0.0", () => console.log("arab-quiz-cup listening on " + PORT));
 }
 for (const sig of ["SIGTERM", "SIGINT"]) {
