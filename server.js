@@ -805,6 +805,23 @@ function runMigrations() {
     mig.audit_20261226 = { at: Date.now() };
     save();
   }
+  if (!mig.audit2_20261226) {
+    const mins = {};
+    for (const e of state.log) {
+      if (!e || e.c !== "km") continue;
+      const iso = new Date((e.t || 0) + 2 * 3600 * 1000).toISOString();
+      const k = iso.slice(0, 16);
+      const b = mins[k] || (mins[k] = { ow: 0, ol: 0, g: 0, c5: 0, pts: 0 });
+      if (e.ghost) b.g++; else if (e.r === "win") b.ow++; else if (e.r === "loss") b.ol++;
+      if (!e.ghost && e.correct === 5) b.c5++;
+      b.pts += e.pts || 0;
+    }
+    const kmRounds = state.rounds.filter((r) => r.country === "km").map((r) => ({ n: r.nickname, correct: r.correct, totalMs: r.totalMs, used: r.used, t: new Date((r.t || 0) + 2 * 3600 * 1000).toISOString().slice(0, 19) }));
+    const fastRounds = state.rounds.filter((r) => r.totalMs < MIN_ROUND_MS).length;
+    console.log("AUDIT2_20261226 " + JSON.stringify({ mins, kmRounds, fastRounds }));
+    mig.audit2_20261226 = { at: Date.now() };
+    save();
+  }
 }
 
 async function main() {
