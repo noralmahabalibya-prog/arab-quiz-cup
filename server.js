@@ -551,17 +551,14 @@ function playerState(m, p) {
 
 // req.ip يحترم trust proxy: على Render (خلف بروكسي واحد) هو IP العميل الحقيقي الذي أضافه البروكسي،
 // ولا يمكن تزويره بترويسة X-Forwarded-For يرسلها العميل. محلياً لا نثق بأي بروكسي.
+// الموقع خلف Cloudflare ثم بروكسي Render: ترويسة X-Forwarded-For تصل من 3 عناوين،
+// وreq.ip مع trust proxy هو عنوان بروكسي مشترك بين الزوار وليس الزائر نفسه.
+// Cloudflare تكتب CF-Connecting-IP بعنوان الزائر الحقيقي وترفض أي قيمة يرسلها العميل (جرّبناها: 403)،
+// لذلك نعتمدها، وإن لم توجد نستخدم عنوان الاتصال المباشر ولا نثق بترويسات يرسلها العميل.
 function getIp(req) {
-  return req.ip || req.socket.remoteAddress || "unknown";
-}
-let ipDiagLeft = process.env.RENDER ? 60 : 0;
-function ipDiag(req) {
-  if (ipDiagLeft <= 0) return;
-  ipDiagLeft--;
-  const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean);
-  const cf = req.headers["cf-connecting-ip"];
-  const tag = (v) => (v ? hashIp(v) : null);
-  console.log("IPDIAG " + JSON.stringify({ spoofAt: xff.map((x) => /^8\.8\.4\./.test(x) ? 1 : 0), cfSpoof: /^8\.8\.4\./.test(String(cf || "")) ? 1 : 0, xffLen: xff.length, xffHashes: xff.map(tag), cf: tag(cf), trueClient: tag(req.headers["true-client-ip"]), reqIp: tag(req.ip), sock: tag(req.socket.remoteAddress) }));
+  const cf = String(req.headers["cf-connecting-ip"] || "").trim();
+  if (process.env.RENDER && cf && cf.length <= 64) return cf;
+  return req.socket.remoteAddress || "unknown";
 }
 function validSid(s) { return typeof s === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(s); }
 
@@ -674,7 +671,6 @@ app.post("/api/play", (req, res) => {
   if (!sessionId) return;
   if (!CMAP[country]) return res.status(400).json({ error: "اختر دولتك أولاً" });
   const nickname = cleanNick(req.body.nickname);
-  ipDiag(req);
   const ip = getIp(req);
   const now = Date.now();
 
