@@ -561,7 +561,7 @@ function ipDiag(req) {
   const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean);
   const cf = req.headers["cf-connecting-ip"];
   const tag = (v) => (v ? hashIp(v) : null);
-  console.log("IPDIAG " + JSON.stringify({ xffLen: xff.length, xffHashes: xff.map(tag), cf: tag(cf), trueClient: tag(req.headers["true-client-ip"]), reqIp: tag(req.ip), sock: tag(req.socket.remoteAddress) }));
+  console.log("IPDIAG " + JSON.stringify({ spoofAt: xff.map((x) => /^8\.8\.4\./.test(x) ? 1 : 0), cfSpoof: /^8\.8\.4\./.test(String(cf || "")) ? 1 : 0, xffLen: xff.length, xffHashes: xff.map(tag), cf: tag(cf), trueClient: tag(req.headers["true-client-ip"]), reqIp: tag(req.ip), sock: tag(req.socket.remoteAddress) }));
 }
 function validSid(s) { return typeof s === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(s); }
 
