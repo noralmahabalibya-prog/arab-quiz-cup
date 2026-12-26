@@ -689,9 +689,6 @@ app.post("/api/play", (req, res) => {
   const lastI = ipLast.get(ip) || 0;
   const wait = Math.max(COOLDOWN_MS - (now - lastS), COOLDOWN_MS - (now - lastI));
   if (wait > 0) return res.status(429).json({ error: "انتظر قليلاً قبل المباراة التالية", retryAfterMs: wait });
-  if (dailyCount(ip, now) >= DAILY_MATCH_CAP) {
-    return res.status(429).json({ error: "وصلت للحد اليومي من المباريات (" + DAILY_MATCH_CAP + " مباراة). عُد غداً!", dailyLimit: true, retryAfterMs: 60 * 60 * 1000 });
-  }
 
   sessions.set(sessionId, { ...(sess || {}), lastStart: now, matchId: null });
   ipLast.set(ip, now);
