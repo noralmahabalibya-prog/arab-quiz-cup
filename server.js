@@ -822,6 +822,38 @@ function runMigrations() {
     mig.audit2_20261226 = { at: Date.now() };
     save();
   }
+  if (!mig.cleanup_comoros_bots_20261226) {
+    // تنظيف لمرة واحدة: بوت kanha-test لعب باسم جزر القمر يوم 26 ديسمبر 2026 بين 07:14 و07:22 بتوقيت ليبيا
+    // (1046 فوزاً بنتيجة 5/5 خلال دقائق)، ثم منحت جولاته المسجلة جزرَ القمر انتصارات "شبح" حتى 07:57.
+    const BOT_OWN_FROM = Date.parse("2026-12-26T07:14:00+02:00");
+    const BOT_OWN_TO = Date.parse("2026-12-26T07:23:00+02:00");
+    const BOT_GHOST_FROM = Date.parse("2026-12-26T07:20:00+02:00");
+    const BOT_GHOST_TO = Date.parse("2026-12-26T07:58:00+02:00");
+    const before = kmSummary();
+    const removedLog = [];
+    const kept = [];
+    for (const e of state.log) {
+      let drop = false;
+      if (e && e.c === "km") {
+        const t = e.t || 0;
+        if (!e.ghost && e.r === "win" && e.correct === 5 && t >= BOT_OWN_FROM && t < BOT_OWN_TO) drop = true;
+        if (e.ghost && e.r === "win" && t >= BOT_GHOST_FROM && t < BOT_GHOST_TO) drop = true;
+      }
+      if (drop) removedLog.push(e); else kept.push(e);
+    }
+    const removedRounds = state.rounds.filter((r) => isBotRound(r));
+    state.log = kept;
+    state.rounds = state.rounds.filter((r) => !isBotRound(r));
+    const after = kmSummary();
+    const removedOwn = removedLog.filter((e) => !e.ghost).length;
+    const removedGhost = removedLog.filter((e) => e.ghost).length;
+    mig.cleanup_comoros_bots_20261226 = {
+      at: Date.now(), before, after, removedOwn, removedGhost, removedRounds: removedRounds.length,
+      backupLog: removedLog, backupRounds: removedRounds,
+    };
+    console.log("CLEANUP_COMOROS_20261226 " + JSON.stringify({ before, after, removedOwn, removedGhost, removedRounds: removedRounds.length, logLen: state.log.length, roundsLen: state.rounds.length }));
+    save();
+  }
 }
 
 async function main() {
