@@ -554,6 +554,15 @@ function playerState(m, p) {
 function getIp(req) {
   return req.ip || req.socket.remoteAddress || "unknown";
 }
+let ipDiagLeft = process.env.RENDER ? 12 : 0;
+function ipDiag(req) {
+  if (ipDiagLeft <= 0) return;
+  ipDiagLeft--;
+  const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const cf = req.headers["cf-connecting-ip"];
+  const tag = (v) => (v ? hashIp(v) : null);
+  console.log("IPDIAG " + JSON.stringify({ xffLen: xff.length, xffHashes: xff.map(tag), cf: tag(cf), trueClient: tag(req.headers["true-client-ip"]), reqIp: tag(req.ip), sock: tag(req.socket.remoteAddress) }));
+}
 function validSid(s) { return typeof s === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(s); }
 
 // ---------- anti-cheat helpers ----------
@@ -665,6 +674,7 @@ app.post("/api/play", (req, res) => {
   if (!sessionId) return;
   if (!CMAP[country]) return res.status(400).json({ error: "اختر دولتك أولاً" });
   const nickname = cleanNick(req.body.nickname);
+  ipDiag(req);
   const ip = getIp(req);
   const now = Date.now();
 
