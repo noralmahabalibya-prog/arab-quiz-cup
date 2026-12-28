@@ -35,7 +35,12 @@
       <input id="nick" maxlength="20" placeholder="العب كضيف أو اكتب اسمك" autocomplete="nickname">
       <div class="label-row"><span>اختر دولتك</span><span class="muted" id="pickedLabel"></span></div>
       <div class="countries" id="countries"></div>
-      <button class="btn primary big" id="playBtn">⚔️ العب الآن</button>
+      <div id="followGate" class="follow-gate">
+        <p class="follow-msg">لفتح اللعبة، تابع حسابنا على X أولاً 👇</p>
+        <a id="followXBtn" class="btn x-follow" href="https://x.com/intent/follow?screen_name=Alaadin32" target="_blank" rel="noopener">متابعة @Alaadin32 على 𝕏</a>
+        <p id="followStatus" class="follow-status" hidden>جاري التحقق من المتابعة...</p>
+      </div>
+      <button class="btn primary big" id="playBtn" disabled>🔒 تابع @Alaadin32 لفتح اللعب</button>
       <p class="hint">5 أسئلة · 10 ثوانٍ لكل سؤال · الفوز = 10 نقاط لدولتك · التعادل = 3 نقاط</p>
       <p class="error" id="homeError" hidden></p>
     </div>

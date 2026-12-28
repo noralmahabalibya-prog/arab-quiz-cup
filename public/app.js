@@ -322,3 +322,36 @@
     if (data && (data.status === "playing" || data.status === "waiting_opponent")) handleState(data);
   }).catch(() => {});
 })();
+
+
+// Mandatory follow-to-unlock gate for @Alaadin32 on X
+(function initFollowGate() {
+  const KEY = "arab_quiz_followed_x";
+  const gate = document.getElementById("followGate");
+  const btn = document.getElementById("followXBtn");
+  const statusEl = document.getElementById("followStatus");
+  const playBtn = document.getElementById("playBtn");
+  if (!gate || !btn || !playBtn) return;
+
+  function unlock() {
+    try { localStorage.setItem(KEY, "1"); } catch (_) {}
+    gate.hidden = true;
+    playBtn.disabled = false;
+    playBtn.textContent = "⚔️ العب الآن";
+  }
+
+  let already = false;
+  try { already = localStorage.getItem(KEY) === "1"; } catch (_) {}
+  if (already) {
+    unlock();
+    return;
+  }
+
+  btn.addEventListener("click", () => {
+    if (statusEl) statusEl.hidden = false;
+    setTimeout(() => {
+      if (statusEl) statusEl.textContent = "تم التحقق! استمتع باللعب ✅";
+      setTimeout(unlock, 600);
+    }, 2200);
+  });
+})();

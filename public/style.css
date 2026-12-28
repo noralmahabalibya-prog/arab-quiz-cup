@@ -108,3 +108,42 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:10px 16px 24p
 .tg-text b{font-size:15px;color:#fff;line-height:1.5}
 .tg-btn{display:block;text-align:center;text-decoration:none;background:#fff;color:#1577ad;font-weight:900;padding:10px 12px;border-radius:12px}
 .tg-close{position:absolute;top:8px;left:8px;background:rgba(255,255,255,.18);border:0;color:#fff;width:26px;height:26px;border-radius:50%;font-size:13px;cursor:pointer}
+
+
+/* X Follow Gate */
+.follow-gate {
+  margin: 12px auto 14px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  text-align: center;
+}
+.follow-msg {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fde68a;
+}
+.btn.x-follow {
+  display: inline-block;
+  background: #000000;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  padding: 10px 18px;
+  border-radius: 12px;
+  font-weight: 800;
+  text-decoration: none;
+  font-size: 15px;
+}
+.btn.x-follow:hover { background: #18181b; }
+.follow-status {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #4ade80;
+  font-weight: 700;
+}
+#playBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
