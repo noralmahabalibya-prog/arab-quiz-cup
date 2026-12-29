@@ -131,11 +131,16 @@ function save() {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     saveToFile();
+    if (RESTORE) { v2MetaDirty = true; if (pgPool && storageBackend === "postgres") writeV2(); return; }
     if (pgPool && storageBackend === "postgres") writePostgres();
   }, 500);
 }
 async function flushPostgres() {
-  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; saveToFile(); }
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; saveToFile(); v2MetaDirty = true; }
+  if (RESTORE) {
+    if (pgPool && storageBackend === "postgres") { try { await saveV2(true); } catch (e) { console.error("pg flush failed:", e.message); } }
+    return;
+  }
   if (pgPool && storageBackend === "postgres") {
     try {
       await pgPool.query(
@@ -145,6 +150,127 @@ async function flushPostgres() {
       );
     } catch (e) { console.error("pg flush failed:", e.message); }
   }
+}
+
+// ---------- restored baseline ----------
+// نتائج مسترجعة من آخر لقطة محفوظة قبل انقطاع 29 ديسمبر 2026. تُطبَّق دائماً لهذه البطولة فقط،
+// وتُضاف فوقها المباريات المسجلة بعد cutoff، فلا تضيع النتائج عند إعادة التشغيل.
+const RESTORE = (() => {
+  const f = path.join(__dirname, "restore_state.json");
+  if (!fs.existsSync(f)) return null;
+  const r = JSON.parse(fs.readFileSync(f, "utf8"));
+  return r && r.startsAt === START && r.stats ? r : null;
+})();
+
+// تخزين خفيف بعد الاسترجاع: صف لكل مباراة (إلحاق فقط) بدل إعادة كتابة السجل كاملاً في كل حفظ،
+// وهو ما كان يُسقط قاعدة البيانات المجانية. الصف القديم (state id=1) يبقى كما هو دون لمس.
+const V2_LOG = PG_SCHEMA + ".match_log_v2";
+const V2_STATE = PG_SCHEMA + ".state_v2";
+const persisted = new Set();
+let v2MetaAt = 0;
+let v2MetaDirty = false;
+let v2Connecting = false;
+function entryUid(e) { if (!e.u) e.u = crypto.randomBytes(9).toString("base64url"); return e.u; }
+function newPool() {
+  const { Pool } = require("pg");
+  const needsSsl = /sslmode=require/.test(DATABASE_URL) || /\.render\.com/.test(DATABASE_URL);
+  const pool = new Pool({
+    connectionString: DATABASE_URL.replace(/[?&]sslmode=[^&]*/g, ""),
+    ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    max: 2, idleTimeoutMillis: 30000, connectionTimeoutMillis: 8000, query_timeout: 20000,
+  });
+  pool.on("error", (e) => console.error("pg pool error:", e.message));
+  return pool;
+}
+async function initPostgresV2(merge) {
+  const pool = newPool();
+  try {
+    await pool.query("CREATE SCHEMA IF NOT EXISTS " + PG_SCHEMA);
+    await pool.query("CREATE TABLE IF NOT EXISTS " + V2_LOG + " (seq bigserial PRIMARY KEY, uid text NOT NULL UNIQUE, t bigint NOT NULL, day integer NOT NULL, c text NOT NULL, pts integer NOT NULL, r text NOT NULL, correct integer NOT NULL DEFAULT 0, ghost boolean NOT NULL DEFAULT false)");
+    await pool.query("CREATE TABLE IF NOT EXISTS " + V2_STATE + " (id integer PRIMARY KEY, rounds jsonb NOT NULL DEFAULT '[]'::jsonb, meta jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT now())");
+    const lr = await pool.query("SELECT uid, t, day, c, pts, r, correct, ghost FROM " + V2_LOG + " ORDER BY seq");
+    const sr = await pool.query("SELECT rounds, meta FROM " + V2_STATE + " WHERE id = 1");
+    const fromDb = lr.rows.map((x) => {
+      persisted.add(x.uid);
+      const e = { t: Number(x.t), day: x.day, c: x.c, pts: x.pts, r: x.r, correct: x.correct, u: x.uid };
+      if (x.ghost) e.ghost = true;
+      return e;
+    });
+    // دمج أي مباريات لُعبت محلياً قبل الاتصال بقاعدة البيانات
+    const local = state.log.filter((e) => e && (e.t || 0) > RESTORE.cutoff && !persisted.has(entryUid(e)));
+    state.log = fromDb.concat(local);
+    if (sr.rows[0] && !merge) {
+      state.rounds = Array.isArray(sr.rows[0].rounds) ? sr.rows[0].rounds : [];
+      state.meta = sr.rows[0].meta && typeof sr.rows[0].meta === "object" ? sr.rows[0].meta : {};
+    } else if (sr.rows[0]) {
+      const dbRounds = Array.isArray(sr.rows[0].rounds) ? sr.rows[0].rounds : [];
+      const dbMeta = sr.rows[0].meta && typeof sr.rows[0].meta === "object" ? sr.rows[0].meta : {};
+      const lm = state.meta || {};
+      state.rounds = dbRounds.concat(state.rounds).slice(-600);
+      const merged = { ...dbMeta, ...lm, migrations: { ...(dbMeta.migrations || {}), ...(lm.migrations || {}) } };
+      if (dbMeta.telemetry || lm.telemetry) merged.telemetry = (dbMeta.telemetry || []).concat(lm.telemetry || []).slice(-1000);
+      if (dbMeta.daily && lm.daily) {
+        if (dbMeta.daily.day === lm.daily.day) {
+          const counts = { ...(dbMeta.daily.counts || {}) };
+          for (const [k, v] of Object.entries(lm.daily.counts || {})) counts[k] = (counts[k] || 0) + v;
+          merged.daily = { day: lm.daily.day, counts };
+        } else if (dbMeta.daily.day > lm.daily.day) merged.daily = dbMeta.daily;
+      }
+      state.meta = merged;
+    }
+    pgPool = pool;
+    storageBackend = "postgres";
+    v2MetaDirty = true;
+    console.log("storage: postgres v2 (schema " + PG_SCHEMA + "), restored baseline, log=" + state.log.length + " rounds=" + state.rounds.length);
+    return true;
+  } catch (e) {
+    pool.end().catch(() => {});
+    throw e;
+  }
+}
+async function saveV2(force) {
+  const pending = state.log.filter((e) => e && !persisted.has(entryUid(e)));
+  for (let i = 0; i < pending.length; i += 1000) {
+    const b = pending.slice(i, i + 1000);
+    await pgPool.query(
+      "INSERT INTO " + V2_LOG + " (uid, t, day, c, pts, r, correct, ghost) SELECT * FROM unnest($1::text[], $2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[], $7::int[], $8::bool[]) ON CONFLICT (uid) DO NOTHING",
+      [b.map((e) => e.u), b.map((e) => e.t), b.map((e) => e.day), b.map((e) => e.c), b.map((e) => e.pts), b.map((e) => e.r), b.map((e) => e.correct || 0), b.map((e) => Boolean(e.ghost))]
+    );
+    for (const e of b) persisted.add(e.u);
+  }
+  if (v2MetaDirty && (force || Date.now() - v2MetaAt > 10000)) {
+    v2MetaDirty = false;
+    try {
+      await pgPool.query(
+        "INSERT INTO " + V2_STATE + " (id, rounds, meta, updated_at) VALUES (1, $1::jsonb, $2::jsonb, now()) ON CONFLICT (id) DO UPDATE SET rounds = EXCLUDED.rounds, meta = EXCLUDED.meta, updated_at = now()",
+        [JSON.stringify(state.rounds), JSON.stringify(state.meta || {})]
+      );
+      v2MetaAt = Date.now();
+    } catch (e) { v2MetaDirty = true; throw e; }
+  }
+}
+async function writeV2() {
+  if (pgWriting) { pgDirty = true; return; }
+  pgWriting = true;
+  try { await saveV2(false); }
+  catch (e) { console.error("pg save failed:", e.message); }
+  finally {
+    pgWriting = false;
+    if (pgDirty) { pgDirty = false; writeV2(); }
+  }
+}
+async function connectV2(attempts, merge) {
+  if (v2Connecting || storageBackend === "postgres") return;
+  v2Connecting = true;
+  try {
+    for (let i = 0; i < attempts; i++) {
+      try { await initPostgresV2(merge); await writeV2(); return; }
+      catch (e) {
+        console.error("postgres init failed (attempt " + (i + 1) + "/" + attempts + "):", e.message);
+        if (i + 1 < attempts) await new Promise((ok) => setTimeout(ok, 4000));
+      }
+    }
+  } finally { v2Connecting = false; }
 }
 
 // ---------- tournament ----------
@@ -175,9 +301,11 @@ function dayStage(day) {
 }
 function computeStats() {
   const s = emptyStats();
+  if (RESTORE) for (const id of Object.keys(s)) if (RESTORE.stats[id]) Object.assign(s[id], RESTORE.stats[id]);
   for (const e of state.log) {
     const st = s[e.c];
     if (!st) continue;
+    if (RESTORE && (e.t || 0) <= RESTORE.cutoff) continue;
     const k = dayStage(e.day);
     if (k) st[k] += e.pts;
     st.total += e.pts;
@@ -657,6 +785,12 @@ app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 app.get("/healthz", (req, res) => res.status(200).send("OK"));
 app.get("/api/storage", async (req, res) => {
   let dbLog = null;
+  if (RESTORE) {
+    if (pgPool && storageBackend === "postgres") {
+      try { const r = await pgPool.query("SELECT (SELECT count(*)::int FROM " + V2_LOG + ") AS n, jsonb_array_length(rounds) AS m, updated_at FROM " + V2_STATE + " WHERE id = 1"); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }
+    }
+    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff });
+  }
   if (pgPool && storageBackend === "postgres") {
     try { const r = await pgPool.query(`SELECT jsonb_array_length(log) AS n, jsonb_array_length(rounds) AS m, updated_at FROM ${PG_SCHEMA}.state WHERE id = 1`); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }
   }
@@ -860,7 +994,15 @@ function runMigrations() {
 }
 
 async function main() {
-  if (DATABASE_URL) {
+  if (RESTORE) {
+    loadFromFile();
+    if (DATABASE_URL) {
+      // قاعدة البيانات قد تتأخر ثواني بعد الخادم عند الاستئناف، فنحاول عدة مرات ثم نواصل المحاولة في الخلفية
+      await connectV2(Number(process.env.PG_INIT_ATTEMPTS) || 8, false);
+      if (storageBackend !== "postgres") console.error("postgres unavailable, using JSON file and retrying in background");
+      setInterval(() => { if (storageBackend === "postgres") writeV2(); else connectV2(1, true); }, 15000).unref();
+    } else console.log("storage: json file (DATABASE_URL not set), restored baseline");
+  } else if (DATABASE_URL) {
     try { await initPostgres(); }
     catch (e) {
       console.error("postgres init failed, falling back to JSON file:", e.message);
