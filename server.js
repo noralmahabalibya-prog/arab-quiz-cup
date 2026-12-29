@@ -425,6 +425,8 @@ function pickQuestions(sid, excludeIds) {
   }
   // مزيج يميل للصعوبة: لكل سؤال 10% سهل، 55% متوسط، 35% صعب (مع بدائل إذا نفدت فئة)
   const diff = (i) => BANK[i][4] || "m";
+  // تفضيل الأسئلة الجديدة (المضافة بعد أول 493 سؤالاً) في نحو 60% من الاختيارات ما دامت متاحة
+  const NEW_FROM = 493;
   const chosen = [];
   for (let n = 0; n < QUESTIONS_PER_MATCH; n++) {
     const r = Math.random();
@@ -432,7 +434,8 @@ function pickQuestions(sid, excludeIds) {
     const order = want === "e" ? ["e", "m", "h"] : want === "m" ? ["m", "h", "e"] : ["h", "m", "e"];
     let pick = -1;
     for (const d of order) {
-      pick = fresh.find((i) => !chosen.includes(i) && diff(i) === d);
+      pick = Math.random() < 0.6 ? fresh.find((i) => i >= NEW_FROM && !chosen.includes(i) && diff(i) === d) : undefined;
+      if (pick === undefined) pick = fresh.find((i) => !chosen.includes(i) && diff(i) === d);
       if (pick !== undefined && pick >= 0) break;
     }
     if (pick === undefined || pick < 0) pick = fresh.find((i) => !chosen.includes(i));
