@@ -877,7 +877,10 @@ app.post("/api/answer", (req, res) => {
     console.log("anticheat: rejected fast answer country=" + p.country + " nick=" + JSON.stringify(p.nickname) + " elapsed=" + elapsed + "ms");
     return res.status(422).json({ error: FAST_ERROR, tooFast: true, retryAfterMs: MIN_ANSWER_MS - elapsed });
   }
+  const answeredIdx = p.idx;
   const fb = recordAnswer(m, p, choice, Math.min(elapsed, QUESTION_MS));
+  // الإجابة الصحيحة للسؤال الذي سُجّلت إجابته للتو فقط (للعرض بعد الإجابة، لا تؤثر على النقاط)
+  if (fb) fb.correctIndex = correctChoice(m, answeredIdx);
   finalize(m);
   res.json({ feedback: fb, timedOut: choice === -1, ...playerState(m, p) });
 });

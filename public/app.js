@@ -224,8 +224,11 @@
       }
       if (data.sessionReset) { answered = false; poll(); return; }
       if (data.feedback) {
-        // لا يرسل السيرفر الإجابة الصحيحة أثناء اللعب: نلوّن اختيار اللاعب فقط
+        // الإجابة الصحيحة تُرسل فقط بعد تسجيل إجابة هذا السؤال: نلوّن اختيار اللاعب
         if (choice >= 0 && btns[choice]) btns[choice].classList.add(data.feedback.ok ? "correct" : "wrong");
+        // عند الإجابة الخاطئة أو انتهاء الوقت: نلوّن الإجابة الصحيحة بالأخضر
+        const ci = data.feedback.correctIndex;
+        if (!data.feedback.ok && Number.isInteger(ci) && btns[ci] && ci !== choice) btns[ci].classList.add("correct");
       }
       setTimeout(() => {
         answered = false;
