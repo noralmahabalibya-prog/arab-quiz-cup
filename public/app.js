@@ -7,6 +7,37 @@
   try { localStorage.removeItem("aqc_sid"); } catch (e) {}
   let country = localStorage.getItem("aqc_country") || "";
   $("nick").value = localStorage.getItem("aqc_nick") || "";
+  const CATS = [
+    { id: "all", label: "منوّع", icon: "🎲" },
+    { id: "رياضة", label: "رياضة", icon: "⚽" },
+    { id: "سياسة", label: "سياسة", icon: "🏛️" },
+    { id: "ثقافة عامة", label: "ثقافة عامة", icon: "💡" },
+    { id: "تاريخ", label: "تاريخ", icon: "📜" },
+    { id: "جغرافيا", label: "جغرافيا", icon: "🌍" },
+    { id: "علوم", label: "علوم", icon: "🔬" },
+    { id: "موسيقى وفن", label: "موسيقى وفن", icon: "🎵" },
+    { id: "أدب ولغة", label: "أدب ولغة", icon: "📚" },
+  ];
+  let category = "all";
+  try { const saved = localStorage.getItem("aqc_category"); if (saved && CATS.some((c) => c.id === saved)) category = saved; } catch (e) {}
+  function renderCategories() {
+    const box = $("categories");
+    if (!box) return;
+    box.innerHTML = CATS.map((c) => '<button type="button" class="catbtn" role="radio" data-id="' + esc(c.id) + '"><span class="ci">' + c.icon + '</span><span class="cn">' + esc(c.label) + "</span></button>").join("");
+    box.querySelectorAll(".catbtn").forEach((b) => b.addEventListener("click", () => {
+      category = b.dataset.id;
+      try { localStorage.setItem("aqc_category", category); } catch (e) {}
+      updateCat();
+    }));
+    updateCat();
+  }
+  function updateCat() {
+    const box = $("categories");
+    if (!box) return;
+    box.querySelectorAll(".catbtn").forEach((b) => { const on = b.dataset.id === category; b.classList.toggle("sel", on); b.setAttribute("aria-checked", on ? "true" : "false"); });
+    const c = CATS.find((x) => x.id === category);
+    $("catLabel").textContent = c ? "الفئة: " + c.label : "";
+  }
 
   let T = null; // tournament payload
   let serverOffset = 0;
@@ -18,6 +49,7 @@
 
   function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2200); }
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  renderCategories();
 
   async function api(url, opts) {
     const r = await fetch(url, opts);
@@ -132,7 +164,7 @@
     const nick = $("nick").value.trim();
     localStorage.setItem("aqc_nick", nick);
     $("playBtn").disabled = true;
-    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ country, nickname: nick, excludeIds: getSeenQids() }) });
+    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ country, nickname: nick, excludeIds: getSeenQids(), category }) });
     $("playBtn").disabled = false;
     if (!ok) {
       if (status === 401 && data.sessionReset && !startPlay._retried) { startPlay._retried = true; $("playBtn").disabled = false; return startPlay(); }

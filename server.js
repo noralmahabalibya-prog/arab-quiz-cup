@@ -472,9 +472,41 @@ function cleanExclude(list) {
   return list.filter((x) => typeof x === "string" && QID_INDEX.has(x)).slice(-5000);
 }
 
-function pickQuestions(sid, excludeIds) {
+// فئات الأسئلة: اختيار الفئة يحدد الأسئلة فقط ولا يؤثر على النقاط. الطلبات بلا فئة = منوّع (كل الفئات) كما كان سابقاً
+const CATEGORIES = [
+  { id: "all", label: "منوّع", icon: "🎲" },
+  { id: "رياضة", label: "رياضة", icon: "⚽" },
+  { id: "سياسة", label: "سياسة", icon: "🏛️" },
+  { id: "ثقافة عامة", label: "ثقافة عامة", icon: "💡" },
+  { id: "تاريخ", label: "تاريخ", icon: "📜" },
+  { id: "جغرافيا", label: "جغرافيا", icon: "🌍" },
+  { id: "علوم", label: "علوم", icon: "🔬" },
+  { id: "موسيقى وفن", label: "موسيقى وفن", icon: "🎵" },
+  { id: "أدب ولغة", label: "أدب ولغة", icon: "📚" },
+];
+const CATEGORY_IDS = new Set(CATEGORIES.map((c) => c.id));
+function cleanCategory(c) {
+  if (typeof c !== "string") return "all";
+  const t = c.trim();
+  if (t === "mixed" || t === "منوّع" || t === "منوع") return "all";
+  return CATEGORY_IDS.has(t) ? t : "all";
+}
+function categoryCounts() {
+  const counts = Object.fromEntries(CATEGORIES.map((c) => [c.id, 0]));
+  for (const q of BANK) if (counts[q[3]] !== undefined) counts[q[3]]++;
+  counts.all = BANK.length;
+  return counts;
+}
+
+function pickQuestions(sid, excludeIds, category) {
   const recent = new Set(recentBySession.get(sid) || []);
-  const idx = BANK.map((_, i) => i);
+  let idx = BANK.map((_, i) => i);
+  const cat = cleanCategory(category);
+  if (cat !== "all") {
+    const only = idx.filter((i) => BANK[i][3] === cat);
+    // كل فئة فيها أسئلة أكثر بكثير من 5، لكن إن لم تكفِ نعود لكل الفئات
+    if (only.length >= QUESTIONS_PER_MATCH) idx = only;
+  }
   for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
   // منع التكرار لكل لاعب: استبعاد الأسئلة التي رآها من قبل (excludeIds من المتصفح + ذاكرة الجلسة)
   const excluded = new Set(cleanExclude(excludeIds));
@@ -531,10 +563,11 @@ function newPlayer(sid, country, nickname, ip) {
   return { sid, country, nickname, ip, ipHash: hashIp(ip), answers: [], idx: 0, qStart: null, done: false, correct: 0, totalMs: 0, rejectedFast: 0, voided: false };
 }
 
-function createMatch(mode, players, opponentMeta, excludeIds) {
-  const { qids, orders } = pickQuestions(players[0].sid, excludeIds);
+function createMatch(mode, players, opponentMeta, excludeIds, category) {
+  const cat = cleanCategory(category);
+  const { qids, orders } = pickQuestions(players[0].sid, excludeIds, cat);
   const m = {
-    id: rid(), mode, qids, orders, createdAt: Date.now(), players,
+    id: rid(), mode, qids, orders, category: cat, createdAt: Date.now(), players,
     opponent: opponentMeta || null, finished: false, result: null, scored: false,
   };
   matches.set(m.id, m);
@@ -542,8 +575,14 @@ function createMatch(mode, players, opponentMeta, excludeIds) {
   return m;
 }
 
-function pickAsyncOpponent(country, sid) {
-  const pool = state.rounds.filter((r) => r.country !== country && r.sid !== sid && (r.used || 0) < 3 && !isBotRound(r));
+function pickAsyncOpponent(country, sid, category) {
+  const cat = cleanCategory(category);
+  let pool = state.rounds.filter((r) => r.country !== country && r.sid !== sid && (r.used || 0) < 3 && !isBotRound(r));
+  // نفضّل جولة مسجلة من الفئة نفسها (الجولات القديمة بلا فئة تُعامل كمنوّع)، وإلا نعود لأي جولة مسجلة
+  if (cat !== "all") {
+    const same = pool.filter((r) => (r.cat || "all") === cat);
+    if (same.length) pool = same;
+  }
   if (pool.length) {
     const r = pool[Math.floor(Math.random() * Math.min(pool.length, 40))];
     r.used = (r.used || 0) + 1;
@@ -568,8 +607,8 @@ function pickAsyncOpponent(country, sid) {
 
 function startAsync(entry) {
   const p = newPlayer(entry.sid, entry.country, entry.nickname, entry.ip);
-  const opp = pickAsyncOpponent(entry.country, entry.sid);
-  return createMatch("async", [p], opp, entry.excludeIds || []);
+  const opp = pickAsyncOpponent(entry.country, entry.sid, entry.category);
+  return createMatch("async", [p], opp, entry.excludeIds || [], entry.category);
 }
 
 function tryMatchmake() {
@@ -579,11 +618,12 @@ function tryMatchmake() {
   for (let i = 0; i < queue.length; i++) {
     const a = queue[i];
     if (a.matchId) continue;
-    const j = queue.findIndex((b, k) => k !== i && !b.matchId && b.country !== a.country && b.sid !== a.sid);
+    // المباراة المباشرة تجمع لاعبَين اختارا الفئة نفسها حتى يحصل كل منهما على فئته
+    const j = queue.findIndex((b, k) => k !== i && !b.matchId && b.country !== a.country && b.sid !== a.sid && cleanCategory(b.category) === cleanCategory(a.category));
     if (j >= 0) {
       const b = queue[j];
       const union = [...new Set([...(a.excludeIds || []), ...(b.excludeIds || [])])];
-      const m = createMatch("live", [newPlayer(a.sid, a.country, a.nickname, a.ip), newPlayer(b.sid, b.country, b.nickname, b.ip)], null, union);
+      const m = createMatch("live", [newPlayer(a.sid, a.country, a.nickname, a.ip), newPlayer(b.sid, b.country, b.nickname, b.ip)], null, union, a.category);
       a.matchId = m.id; b.matchId = m.id;
     }
   }
@@ -699,7 +739,7 @@ function finalize(m) {
     }
     if (day <= 7) state.log.push({ t: Date.now(), day, c: p.country, pts, r: res.r, correct: p.correct });
     // تسجيل الجولة كخصم مسجل لاحقاً
-    state.rounds.push({ sid: p.sid, country: p.country, nickname: p.nickname, correct: p.correct, totalMs: p.totalMs, perQ: p.answers.map((x) => ({ ok: x.ok, ms: x.ms })), used: 0, t: Date.now() });
+    state.rounds.push({ sid: p.sid, country: p.country, nickname: p.nickname, correct: p.correct, totalMs: p.totalMs, perQ: p.answers.map((x) => ({ ok: x.ok, ms: x.ms })), used: 0, t: Date.now(), cat: m.category || "all" });
     // نقاط الخصم المسجل الحقيقي إذا فاز على اللاعب (بحد أقصى 3 مرات لكل جولة)
     if (m.mode === "async" && res.r === "loss" && m.opponent.kind === "recorded" && day <= 7) {
       state.log.push({ t: Date.now(), day, c: m.opponent.country, pts: 10, r: "win", correct: 0, ghost: true });
@@ -902,6 +942,10 @@ app.get("/api/storage", async (req, res) => {
 });
 
 app.get("/api/tournament", (req, res) => res.json(tournamentPayload()));
+app.get("/api/categories", (req, res) => {
+  const counts = categoryCounts();
+  res.json({ categories: CATEGORIES.map((c) => ({ ...c, count: counts[c.id] })), total: BANK.length });
+});
 
 function requireAdmin(req, res) {
   const expected = String(process.env.ADMIN_TOKEN || "").trim();
@@ -1050,7 +1094,7 @@ app.post("/api/play", (req, res) => {
   ipLast.set(ip, now);
   bumpDaily(ip, now);
   save();
-  queue.push({ sid: sessionId, country, nickname, ip, joinedAt: now, lastSeen: now, matchId: null, excludeIds: cleanExclude(req.body.excludeIds) });
+  queue.push({ sid: sessionId, country, nickname, ip, joinedAt: now, lastSeen: now, matchId: null, excludeIds: cleanExclude(req.body.excludeIds), category: cleanCategory(req.body.category) });
   tryMatchmake();
   res.json({ status: "waiting" });
 });

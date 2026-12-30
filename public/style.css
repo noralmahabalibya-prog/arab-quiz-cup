@@ -147,3 +147,11 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:10px 16px 24p
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* Category picker */
+.categories{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+@media(min-width:560px){.categories{grid-template-columns:repeat(3,1fr)}}
+.catbtn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 4px;border-radius:14px;border:1px solid var(--line);background:#0a1b35;color:var(--text);font:inherit;font-weight:700;cursor:pointer;transition:.15s}
+.catbtn .ci{font-size:24px;line-height:1.2}
+.catbtn .cn{font-size:13px}
+.catbtn.sel{border-color:var(--gold);background:linear-gradient(180deg,rgba(232,185,60,.25),rgba(232,185,60,.05));box-shadow:0 0 0 2px rgba(232,185,60,.35) inset}
