@@ -307,6 +307,11 @@ function computeStats() {
     if (!st) continue;
     if (RESTORE && (e.t || 0) <= RESTORE.cutoff) continue;
     const k = dayStage(e.day);
+    if (e.r === "adjust") {
+      if (k) st[k] += e.pts;
+      st.total += e.pts;
+      continue;
+    }
     if (k) st[k] += e.pts;
     st.total += e.pts;
     st.matches += 1;
@@ -573,6 +578,7 @@ function dayNow() {
 
 function roundVoidReason(p) {
   const answered = p.answers.filter((a) => a.choice !== -1);
+  if ((p.rejectedFast || 0) >= 2) return "rejected_fast_2plus";
   if (p.totalMs < MIN_ROUND_MS) return "round_under_" + MIN_ROUND_MS + "ms";
   if (answered.length >= 3 && answered.some((a) => a.ms < MIN_ANSWER_MS)) return "answer_under_" + MIN_ANSWER_MS + "ms";
   if (answered.length >= 3) {
@@ -694,9 +700,32 @@ function getIp(req) {
 function validSid(s) { return typeof s === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(s); }
 
 // ---------- anti-cheat helpers ----------
+const BOT_UA_RE = /HeadlessChrome|PhantomJS|Selenium|Playwright|Puppeteer|WebDriver|SlimerJS|python-requests|curl\/|wget\/|node-fetch|axios\/|undici|Scrapy|HttpClient|Go-http-client/i;
+const BOT_NICK_RE = /jordan\s*ai|\bai\s*\d*$|kanha/i;
+const BLOCKED_IP_SHA = new Set([
+  "b3d0631e4191962daa24976dee3d64cba4ea743b933132290fc39a11aef1df8d",
+  "b19b4c611b499240a3de5d8854bdd6dea83af546a016392595a8d6dcb7e16061",
+]);
+const BLOCKED_IP_HMAC = new Set(String(process.env.BLOCKED_IP_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
+function ipBlockDigest(ip) {
+  return crypto.createHash("sha256").update("aqc-block:" + String(ip || "").trim()).digest("hex");
+}
+function isBlockedIp(ip) {
+  return BLOCKED_IP_SHA.has(ipBlockDigest(ip)) || BLOCKED_IP_HMAC.has(hashIp(ip));
+}
+function botBlockReason(req, nickname) {
+  const ip = getIp(req);
+  if (isBlockedIp(ip)) return "blocked_ip";
+  const ua = String(req.headers["user-agent"] || "").trim();
+  const secChUa = String(req.headers["sec-ch-ua"] || "");
+  if (!ua) return "missing_ua";
+  if (BOT_UA_RE.test(ua) || /HeadlessChrome/i.test(secChUa)) return "automation_ua";
+  if (nickname !== null && nickname !== undefined && BOT_NICK_RE.test(String(nickname).trim())) return "bot_nickname";
+  return null;
+}
 function isBotRound(r) {
   if (!r) return true;
-  if (/kanha/i.test(String(r.nickname || ""))) return true;
+  if (BOT_NICK_RE.test(String(r.nickname || ""))) return true;
   if (typeof r.totalMs === "number" && r.totalMs < MIN_ROUND_MS) return true;
   return false;
 }
@@ -802,8 +831,126 @@ app.get("/api/storage", async (req, res) => {
 
 app.get("/api/tournament", (req, res) => res.json(tournamentPayload()));
 
+function requireAdmin(req, res) {
+  const expected = String(process.env.ADMIN_TOKEN || "").trim();
+  const got = String(req.headers["x-admin-token"] || "").trim();
+  if (!expected || !got) { res.status(404).end(); return false; }
+  const a = Buffer.from(got), b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) { res.status(404).end(); return false; }
+  return true;
+}
+
+app.get("/api/admin/dump", (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const info = stageInfo();
+  const stats = computeStats();
+  res.json({
+    dumpedAt: new Date().toISOString(),
+    storageBackend,
+    info,
+    stats,
+    bracket: bracket(stats, info),
+    logCount: state.log.length,
+    roundsCount: state.rounds.length,
+    log: state.log,
+    rounds: state.rounds,
+    meta: state.meta,
+  });
+});
+
+app.post("/api/admin/cleanup-bots", async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  try {
+    const { migrationKey, removeUids, adjustment, purgeBotRounds } = req.body || {};
+    if (!migrationKey || typeof migrationKey !== "string") return res.status(400).json({ error: "migrationKey required" });
+    if (!state.meta || typeof state.meta !== "object") state.meta = {};
+    if (!state.meta.migrations || typeof state.meta.migrations !== "object") state.meta.migrations = {};
+    if (state.meta.migrations[migrationKey]) {
+      return res.json({ alreadyApplied: true, migration: state.meta.migrations[migrationKey], stats: computeStats() });
+    }
+    const before = computeStats();
+    let deletedFromMem = 0;
+    let deletedFromDb = 0;
+    const validUids = [];
+    if (Array.isArray(removeUids) && removeUids.length) {
+      const uidSet = new Set(removeUids.map(String));
+      const kept = [];
+      for (const e of state.log) {
+        if (e && uidSet.has(e.u) && e.c === "jo" && e.day === 6) {
+          validUids.push(e.u);
+          persisted.delete(e.u);
+          deletedFromMem++;
+        } else {
+          kept.push(e);
+        }
+      }
+      state.log = kept;
+      if (validUids.length && pgPool && storageBackend === "postgres" && RESTORE) {
+        const dr = await pgPool.query("DELETE FROM " + V2_LOG + " WHERE c = 'jo' AND day = 6 AND uid = ANY($1::text[])", [validUids]);
+        deletedFromDb = dr.rowCount || 0;
+      }
+    }
+    let adjustmentApplied = null;
+    if (adjustment && typeof adjustment === "object") {
+      const pts = Math.trunc(Number(adjustment.pts));
+      const uid = String(adjustment.uid || ("adj_" + migrationKey));
+      if (adjustment.c !== "jo" || adjustment.day !== 6 || !Number.isFinite(pts) || pts >= 0) {
+        return res.status(400).json({ error: "adjustment must target jo day 6 with negative pts" });
+      }
+      if (!state.log.some((e) => e && e.u === uid)) {
+        const entry = { t: Date.now(), day: 6, c: "jo", pts, r: "adjust", correct: 0, u: uid };
+        state.log.push(entry);
+        adjustmentApplied = entry;
+      }
+    }
+    let removedRoundsCount = 0;
+    if (purgeBotRounds) {
+      const beforeR = state.rounds.length;
+      state.rounds = state.rounds.filter((r) => !isBotRound(r));
+      removedRoundsCount = beforeR - state.rounds.length;
+    }
+    const after = computeStats();
+    state.meta.migrations[migrationKey] = {
+      at: Date.now(),
+      beforeJoSf: before.jo.sf,
+      afterJoSf: after.jo.sf,
+      deletedFromMem,
+      deletedFromDb,
+      adjustmentApplied,
+      removedRoundsCount,
+      reason: adjustment && adjustment.reason ? String(adjustment.reason) : null,
+    };
+    v2MetaDirty = true;
+    saveToFile();
+    if (pgPool && storageBackend === "postgres" && RESTORE) {
+      await saveV2(true);
+    } else if (pgPool && storageBackend === "postgres") {
+      await writePostgres();
+    }
+    console.log("ADMIN_CLEANUP " + migrationKey + " " + JSON.stringify(state.meta.migrations[migrationKey]));
+    res.json({
+      ok: true,
+      before: { sa: before.sa.sf, sy: before.sy.sf, om: before.om.sf, jo: before.jo.sf },
+      after: { sa: after.sa.sf, sy: after.sy.sf, om: after.om.sf, jo: after.jo.sf },
+      deletedFromMem,
+      deletedFromDb,
+      adjustmentApplied,
+      removedRoundsCount,
+    });
+  } catch (e) {
+    console.error("admin cleanup failed:", e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.post("/api/play", (req, res) => {
   const { country } = req.body || {};
+  const rawNick = cleanNick(req.body && req.body.nickname);
+  const blockWhy = botBlockReason(req, rawNick);
+  if (blockWhy) {
+    console.log("anticheat: blocked /api/play reason=" + blockWhy + " ipHash=" + hashIp(getIp(req)) + " country=" + String(country || ""));
+    return res.status(403).json({ error: "التشغيل الآلي غير مسموح في المسابقة", blocked: true });
+  }
   const sessionId = requireSession(req, res);
   if (!sessionId) return;
   if (!CMAP[country]) return res.status(400).json({ error: "اختر دولتك أولاً" });
@@ -860,6 +1007,11 @@ app.get("/api/status", (req, res) => {
 app.post("/api/answer", (req, res) => {
   const { index } = req.body || {};
   let { choice } = req.body || {};
+  const blockWhyReq = botBlockReason(req, null);
+  if (blockWhyReq) {
+    console.log("anticheat: blocked /api/answer reason=" + blockWhyReq + " ipHash=" + hashIp(getIp(req)));
+    return res.status(403).json({ error: "التشغيل الآلي غير مسموح في المسابقة", blocked: true });
+  }
   const sessionId = requireSession(req, res);
   if (!sessionId) return;
   const sess = sessions.get(sessionId);
@@ -867,6 +1019,11 @@ app.post("/api/answer", (req, res) => {
   const m = matches.get(sess.matchId);
   const p = m.players.find((x) => x.sid === sessionId);
   if (!p) return res.status(404).json({ error: "لا توجد مباراة" });
+  const blockWhyNick = botBlockReason(req, p.nickname);
+  if (blockWhyNick) {
+    console.log("anticheat: blocked /api/answer reason=" + blockWhyNick + " ipHash=" + hashIp(getIp(req)));
+    return res.status(403).json({ error: "التشغيل الآلي غير مسموح في المسابقة", blocked: true });
+  }
   advanceTimeouts(m);
   if (p.done || m.finished) return res.json(playerState(m, p));
   if (index !== p.idx) return res.json(playerState(m, p));
