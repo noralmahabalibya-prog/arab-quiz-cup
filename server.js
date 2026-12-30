@@ -182,12 +182,72 @@ function newPool() {
   pool.on("error", (e) => console.error("pg pool error:", e.message));
   return pool;
 }
+// One-time restoration of Jordan's removed semifinal points. Anti-cheat settings and recorded rounds are unchanged.
+const JORDAN_RESTORE_ROWS = require("./restore_jordan_points_20261230.json");
+const JORDAN_ADJ_UID = "adj_jordan_bots_20261230";
+
+async function jordanRestoreStatus(db) {
+  const ids = JORDAN_RESTORE_ROWS.map((e) => e.u);
+  const r = await db.query("SELECT uid, t, day, c, pts, r, correct, ghost FROM " + V2_LOG + " WHERE uid = ANY($1::text[])", [ids.concat([JORDAN_ADJ_UID])]);
+  const byId = new Map(r.rows.map((x) => [x.uid, x]));
+  let exactRows = 0;
+  for (const e of JORDAN_RESTORE_ROWS) {
+    const x = byId.get(e.u);
+    if (x && Number(x.t) === e.t && x.day === e.day && x.c === e.c && x.pts === e.pts && x.r === e.r && x.correct === (e.correct || 0) && Boolean(x.ghost) === Boolean(e.ghost)) exactRows++;
+  }
+  return { expectedRows: JORDAN_RESTORE_ROWS.length, presentRows: r.rows.filter((x) => x.uid !== JORDAN_ADJ_UID).length, exactRows, adjustmentPresent: byId.has(JORDAN_ADJ_UID) };
+}
+
+async function restoreJordanPoints(pool) {
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(20261230, 14280)");
+    const adj = await client.query("SELECT uid, t, day, c, pts, r FROM " + V2_LOG + " WHERE uid = $1 FOR UPDATE", [JORDAN_ADJ_UID]);
+    const meta = await client.query("SELECT meta->'migrations'->'cleanup_jordan_bots_20261230' AS cleanup FROM " + V2_STATE + " WHERE id = 1");
+    if (!adj.rows.length && !(meta.rows[0] && meta.rows[0].cleanup)) {
+      await client.query("COMMIT");
+      return false;
+    }
+    if (adj.rows.length) {
+      const a = adj.rows[0];
+      if (Number(a.t) !== 1798615114714 || a.day !== 6 || a.c !== "jo" || a.pts !== -12560 || a.r !== "adjust") throw new Error("unexpected Jordan adjustment; restoration aborted");
+    }
+    const before = await jordanRestoreStatus(client);
+    if (before.presentRows !== before.exactRows) throw new Error("conflicting Jordan log entries; restoration aborted");
+    let inserted = 0, deleted = 0;
+    if (before.exactRows !== before.expectedRows || adj.rows.length) {
+      const b = JORDAN_RESTORE_ROWS;
+      const ins = await client.query(
+        "INSERT INTO " + V2_LOG + " (uid, t, day, c, pts, r, correct, ghost) SELECT * FROM unnest($1::text[], $2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[], $7::int[], $8::bool[]) ON CONFLICT (uid) DO NOTHING",
+        [b.map((e) => e.u), b.map((e) => e.t), b.map((e) => e.day), b.map((e) => e.c), b.map((e) => e.pts), b.map((e) => e.r), b.map((e) => e.correct || 0), b.map((e) => Boolean(e.ghost))]
+      );
+      inserted = ins.rowCount;
+      const del = await client.query("DELETE FROM " + V2_LOG + " WHERE uid = $1 AND c = 'jo' AND day = 6 AND r = 'adjust' AND pts = -12560", [JORDAN_ADJ_UID]);
+      deleted = del.rowCount;
+    }
+    const after = await jordanRestoreStatus(client);
+    if (after.exactRows !== after.expectedRows || after.adjustmentPresent) throw new Error("Jordan restoration verification failed");
+    await client.query("COMMIT");
+    console.log("RESTORE_JORDAN_POINTS " + JSON.stringify({ inserted, deleted, ...after }));
+    return true;
+  } catch (e) {
+    if (client) { try { await client.query("ROLLBACK"); } catch (_) {} }
+    console.error("RESTORE_JORDAN_POINTS failed:", e.message);
+    return false;
+  } finally {
+    if (client) client.release();
+  }
+}
+
 async function initPostgresV2(merge) {
   const pool = newPool();
   try {
     await pool.query("CREATE SCHEMA IF NOT EXISTS " + PG_SCHEMA);
     await pool.query("CREATE TABLE IF NOT EXISTS " + V2_LOG + " (seq bigserial PRIMARY KEY, uid text NOT NULL UNIQUE, t bigint NOT NULL, day integer NOT NULL, c text NOT NULL, pts integer NOT NULL, r text NOT NULL, correct integer NOT NULL DEFAULT 0, ghost boolean NOT NULL DEFAULT false)");
     await pool.query("CREATE TABLE IF NOT EXISTS " + V2_STATE + " (id integer PRIMARY KEY, rounds jsonb NOT NULL DEFAULT '[]'::jsonb, meta jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT now())");
+    const jordanRestored = await restoreJordanPoints(pool);
     const lr = await pool.query("SELECT uid, t, day, c, pts, r, correct, ghost FROM " + V2_LOG + " ORDER BY seq");
     const sr = await pool.query("SELECT rounds, meta FROM " + V2_STATE + " WHERE id = 1");
     const fromDb = lr.rows.map((x) => {
@@ -197,7 +257,7 @@ async function initPostgresV2(merge) {
       return e;
     });
     // دمج أي مباريات لُعبت محلياً قبل الاتصال بقاعدة البيانات
-    const local = state.log.filter((e) => e && (e.t || 0) > RESTORE.cutoff && !persisted.has(entryUid(e)));
+    const local = state.log.filter((e) => e && (e.t || 0) > RESTORE.cutoff && !persisted.has(entryUid(e)) && !(jordanRestored && e.u === JORDAN_ADJ_UID && e.c === "jo" && e.day === 6 && e.r === "adjust"));
     state.log = fromDb.concat(local);
     if (sr.rows[0] && !merge) {
       state.rounds = Array.isArray(sr.rows[0].rounds) ? sr.rows[0].rounds : [];
@@ -821,7 +881,12 @@ app.get("/api/storage", async (req, res) => {
     if (pgPool && storageBackend === "postgres") {
       try { const r = await pgPool.query("SELECT (SELECT count(*)::int FROM " + V2_LOG + ") AS n, jsonb_array_length(rounds) AS m, updated_at FROM " + V2_STATE + " WHERE id = 1"); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }
     }
-    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff });
+    let jordanPointsRestore = null;
+    if (pgPool && storageBackend === "postgres") {
+      try { jordanPointsRestore = await jordanRestoreStatus(pgPool); }
+      catch (e) { jordanPointsRestore = { error: "query failed" }; }
+    }
+    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff, jordanPointsRestore });
   }
   if (pgPool && storageBackend === "postgres") {
     try { const r = await pgPool.query(`SELECT jsonb_array_length(log) AS n, jsonb_array_length(rounds) AS m, updated_at FROM ${PG_SCHEMA}.state WHERE id = 1`); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }

@@ -1,0 +1,1712 @@
+[
+  {
+    "t": 1798612225002,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "2LfwLyjAu_0a"
+  },
+  {
+    "t": 1798612254522,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Qj7ieXmtY7iB"
+  },
+  {
+    "t": 1798612260683,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "8BqSpVv2lHLu"
+  },
+  {
+    "t": 1798612264762,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "G-tjcBSBxK2I"
+  },
+  {
+    "t": 1798612273228,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 2,
+    "u": "EKtg2u3CvKBq"
+  },
+  {
+    "t": 1798612308973,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "SLxcrZiSyCPx"
+  },
+  {
+    "t": 1798612309859,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "n65Mf7190-sh"
+  },
+  {
+    "t": 1798612313407,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "hipxHy7kuvx6"
+  },
+  {
+    "t": 1798612343673,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "l4KPyWABJJtk"
+  },
+  {
+    "t": 1798612350664,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "WKQIkhxqHw8i"
+  },
+  {
+    "t": 1798612354447,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "NE1YEUw6rLpH"
+  },
+  {
+    "t": 1798612362684,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "yZM8TmpHPVl3"
+  },
+  {
+    "t": 1798612378189,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "9wnP20vhAUH_"
+  },
+  {
+    "t": 1798612394926,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "3UPdrKBCsJCv"
+  },
+  {
+    "t": 1798612395379,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "2leBXLtCGW-W"
+  },
+  {
+    "t": 1798612414079,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "y-pIxgHdVgaQ"
+  },
+  {
+    "t": 1798612427208,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "LXPno0jrR8j-"
+  },
+  {
+    "t": 1798612446567,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ZbKMwGZWyAu7"
+  },
+  {
+    "t": 1798612451806,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "qdovmJd9lbjp"
+  },
+  {
+    "t": 1798612468964,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "8EE8lv8zsvEQ"
+  },
+  {
+    "t": 1798612481405,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "SOYkO9f4IgiY"
+  },
+  {
+    "t": 1798612503770,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "oPvbe9CHeXwX"
+  },
+  {
+    "t": 1798612529342,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "flVNtR2q2yqM"
+  },
+  {
+    "t": 1798612530306,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "XpZ8nGMGoQnz"
+  },
+  {
+    "t": 1798612531261,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "WPcWgsidjdcn"
+  },
+  {
+    "t": 1798612556747,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "lkx7In685FIE"
+  },
+  {
+    "t": 1798612572928,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "UysXHUf-boud"
+  },
+  {
+    "t": 1798612573018,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "-Tt6n1r-m4n9"
+  },
+  {
+    "t": 1798612588568,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "M0aysq161WX9"
+  },
+  {
+    "t": 1798612593245,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "IQusZJgFskwS"
+  },
+  {
+    "t": 1798612611434,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "MzD2Qq-7ltdg"
+  },
+  {
+    "t": 1798612616521,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 3,
+    "u": "XsqCNFfaC0sY"
+  },
+  {
+    "t": 1798612624898,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "rtOyI7AUAh5g"
+  },
+  {
+    "t": 1798612644110,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ucugdoOTsWcR"
+  },
+  {
+    "t": 1798612651394,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Y0k5OaWmesTc"
+  },
+  {
+    "t": 1798612665471,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Dl7wRkCIzSx4"
+  },
+  {
+    "t": 1798612680030,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "9hlsP9niziB2"
+  },
+  {
+    "t": 1798612699584,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "maHkBFHQfHj0"
+  },
+  {
+    "t": 1798612706598,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "hPMaCgICuag6"
+  },
+  {
+    "t": 1798612720838,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "OJtILmuIKuKw"
+  },
+  {
+    "t": 1798612735445,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "v6M5DKgtJRkn"
+  },
+  {
+    "t": 1798612759355,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "4MxKBrb8cp5n"
+  },
+  {
+    "t": 1798612770905,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "cNCbK8D7aAJU"
+  },
+  {
+    "t": 1798612782854,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "TYERLrDVsMnc"
+  },
+  {
+    "t": 1798612794338,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "pk17OXbvHU63"
+  },
+  {
+    "t": 1798612797908,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "lniL0FV1SUpI"
+  },
+  {
+    "t": 1798612804728,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "p5N0ERw3SOjM"
+  },
+  {
+    "t": 1798612833195,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "DL7Ws5-nwDnA"
+  },
+  {
+    "t": 1798612841784,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "fK4uycR4kmHI"
+  },
+  {
+    "t": 1798612846803,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 2,
+    "u": "REF406GnJ6ur"
+  },
+  {
+    "t": 1798612868264,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "jzDNLoFYMQtR"
+  },
+  {
+    "t": 1798612876476,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "cKlKVQdmeToV"
+  },
+  {
+    "t": 1798612881449,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "AyK_NfR3RWNH"
+  },
+  {
+    "t": 1798612901026,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "i58C7hbPZP6b"
+  },
+  {
+    "t": 1798612911866,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "3r3_mkcAJNkg"
+  },
+  {
+    "t": 1798612929887,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 3,
+    "u": "a3j4Z3QijxcT"
+  },
+  {
+    "t": 1798612946570,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "pe-FfXnfma8v"
+  },
+  {
+    "t": 1798612972664,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "QqN7IKnaeiCz"
+  },
+  {
+    "t": 1798612978454,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "fCGS5r5AdRPN"
+  },
+  {
+    "t": 1798612983859,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ljN9fp_vKUoy"
+  },
+  {
+    "t": 1798613006766,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "olsGjExmOi8e"
+  },
+  {
+    "t": 1798613010756,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "6-1ncqyiyCMj"
+  },
+  {
+    "t": 1798613018852,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "-jToUIEpNbWM"
+  },
+  {
+    "t": 1798613041828,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "FI0B801h6F5p"
+  },
+  {
+    "t": 1798613051007,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "m9pYn3QtZRTA"
+  },
+  {
+    "t": 1798613062067,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "4Xyutp5n5-XF"
+  },
+  {
+    "t": 1798613070396,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "5FRJpLocs7Dt"
+  },
+  {
+    "t": 1798613077617,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "mrwyAbp5nCJg"
+  },
+  {
+    "t": 1798613087066,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "kFrotycLrl9S"
+  },
+  {
+    "t": 1798613091114,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "afenXtjYL1IJ"
+  },
+  {
+    "t": 1798613119147,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "WUL-F0P1kaSD"
+  },
+  {
+    "t": 1798613121610,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "5msORRq8T9xN"
+  },
+  {
+    "t": 1798613126584,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "2pL4C8fE-91H"
+  },
+  {
+    "t": 1798613159968,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "3FVsfYBxhFJK"
+  },
+  {
+    "t": 1798613162161,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "Eh7QnzG80XGq"
+  },
+  {
+    "t": 1798613179566,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 3,
+    "u": "FKfzOmG47rw8"
+  },
+  {
+    "t": 1798613182577,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "TAT-trFraCRM"
+  },
+  {
+    "t": 1798613207051,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "e7n5fYxjr5dM"
+  },
+  {
+    "t": 1798613213541,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "dtKGWGpwz0XD"
+  },
+  {
+    "t": 1798613226627,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "eKBmXSoFE64M"
+  },
+  {
+    "t": 1798613237506,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "08DsB6B5GjH_"
+  },
+  {
+    "t": 1798613268589,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "rxMOUqyjInMd"
+  },
+  {
+    "t": 1798613271547,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "AWo19n0E4YfT"
+  },
+  {
+    "t": 1798613283237,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "OTjZDdbkzeem"
+  },
+  {
+    "t": 1798613288518,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "iVSsvdOIwW0-"
+  },
+  {
+    "t": 1798613311442,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "9L04uXcBt4YA"
+  },
+  {
+    "t": 1798613318763,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ZrLowtKndcpC"
+  },
+  {
+    "t": 1798613322998,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "z0wDjEX145Sl"
+  },
+  {
+    "t": 1798613351361,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "B4X1koYX46Pd"
+  },
+  {
+    "t": 1798613354074,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "fwzvvv04pgJd"
+  },
+  {
+    "t": 1798613368876,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 3,
+    "u": "4hs8UeOplp42"
+  },
+  {
+    "t": 1798613373772,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "_Nza5NCyNBSJ"
+  },
+  {
+    "t": 1798613408671,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "81mvGL9OVOPL"
+  },
+  {
+    "t": 1798613414361,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 3,
+    "u": "XMPz9tnQcfu0"
+  },
+  {
+    "t": 1798613421166,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "FqUJ0pMUTBid"
+  },
+  {
+    "t": 1798613428246,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "A9YsYqhl6czM"
+  },
+  {
+    "t": 1798613447330,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "THApTvodQv1X"
+  },
+  {
+    "t": 1798613464612,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "dhf2cvjs6-H6"
+  },
+  {
+    "t": 1798613482315,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "zga4uGQs939q"
+  },
+  {
+    "t": 1798613497056,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "dZuh2il4oeim"
+  },
+  {
+    "t": 1798613498778,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "o7x7bJMIYQ-Q"
+  },
+  {
+    "t": 1798613498806,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Xyi-fruFejKs"
+  },
+  {
+    "t": 1798613524089,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "GfiO9LCZautE"
+  },
+  {
+    "t": 1798613543474,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "a9i5FVyjjaFp"
+  },
+  {
+    "t": 1798613544851,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "kADxK0XvRlOu"
+  },
+  {
+    "t": 1798613571373,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "oJQXLSpMA2cK"
+  },
+  {
+    "t": 1798613578170,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "zLGsQOnkHWF_"
+  },
+  {
+    "t": 1798613589576,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "0waNpwUqM6Yw"
+  },
+  {
+    "t": 1798613595982,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 2,
+    "u": "m0HHyMh3Q2qr"
+  },
+  {
+    "t": 1798613608060,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "XjAaj-gGKH43"
+  },
+  {
+    "t": 1798613625499,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "5ERzlExa-1IG"
+  },
+  {
+    "t": 1798613648537,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 2,
+    "u": "xyCsNRdXGQN8"
+  },
+  {
+    "t": 1798613671717,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "rRrXwRrIFWhC"
+  },
+  {
+    "t": 1798613678055,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "glZ5kGVpHpSJ"
+  },
+  {
+    "t": 1798613680326,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "C25ezOfJKc6g"
+  },
+  {
+    "t": 1798613682903,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "SfqbyPaCpX3q"
+  },
+  {
+    "t": 1798613699222,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "aX9XqfykuA63"
+  },
+  {
+    "t": 1798613718244,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ETr2-PQbwRz3"
+  },
+  {
+    "t": 1798613718967,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "xTzT3cILNxNx"
+  },
+  {
+    "t": 1798613755110,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "aJM4AerR4v-y"
+  },
+  {
+    "t": 1798613764980,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 3,
+    "u": "eIgyn9mDYtpr"
+  },
+  {
+    "t": 1798613772166,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "08RDXtxWGvFb"
+  },
+  {
+    "t": 1798613782160,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "eV-LZnAn8Kuv"
+  },
+  {
+    "t": 1798613805042,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "ClEYS4nQoVd8"
+  },
+  {
+    "t": 1798613818179,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "wxUH0wK4-s40"
+  },
+  {
+    "t": 1798613825801,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "pZb8BAxC-yHS"
+  },
+  {
+    "t": 1798613849765,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "4237TK1pYLt4"
+  },
+  {
+    "t": 1798613862146,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "_51fBkNswjSf"
+  },
+  {
+    "t": 1798613883053,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "dZtparPcK-W1"
+  },
+  {
+    "t": 1798613894723,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "6lDRd-HLofbQ"
+  },
+  {
+    "t": 1798613908547,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "iKwr5M6h9I6P"
+  },
+  {
+    "t": 1798613931134,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "8PSwHPRX0psQ"
+  },
+  {
+    "t": 1798613954435,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "oxJRCIT9Tqbc"
+  },
+  {
+    "t": 1798613954463,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "EUQNuRLipV9W"
+  },
+  {
+    "t": 1798613961402,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "GefHEU9xMEft"
+  },
+  {
+    "t": 1798613974177,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "37LVGshTWR4-"
+  },
+  {
+    "t": 1798613983333,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "eFjE-wvD4F5L"
+  },
+  {
+    "t": 1798613999946,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "fSSe7kVZO-y-"
+  },
+  {
+    "t": 1798614007983,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "iM-bvgI7-Msp"
+  },
+  {
+    "t": 1798614012168,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ifCKQ7UYxvTj"
+  },
+  {
+    "t": 1798614030379,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "sFJ6SWtJNLFI"
+  },
+  {
+    "t": 1798614053426,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "xGSYsra7CqvW"
+  },
+  {
+    "t": 1798614056281,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "8tAyL-hnFOWv"
+  },
+  {
+    "t": 1798614068153,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "N905BnI5UsfA"
+  },
+  {
+    "t": 1798614083922,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "hEUuECi9fIM8"
+  },
+  {
+    "t": 1798614109301,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "PZ1tVc0s9t5W"
+  },
+  {
+    "t": 1798614114840,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "0uuqkS4wOX7l"
+  },
+  {
+    "t": 1798614119319,
+    "day": 6,
+    "c": "jo",
+    "pts": 0,
+    "r": "loss",
+    "correct": 4,
+    "u": "g2IvmJ6bDT4s"
+  },
+  {
+    "t": 1798614134444,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Gq_s7-TrpTs_"
+  },
+  {
+    "t": 1798614153668,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "DlMGWJQacf79"
+  },
+  {
+    "t": 1798614153720,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "IlFbF-V8M-uc"
+  },
+  {
+    "t": 1798614156803,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "T4j4UWanJ907"
+  },
+  {
+    "t": 1798614175874,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ECYzDhotOSjh"
+  },
+  {
+    "t": 1798614194418,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "raThfBJBG1i-"
+  },
+  {
+    "t": 1798614198459,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "Wvb1uEPVnSPA"
+  },
+  {
+    "t": 1798614224769,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "VmDN5FS16IB5"
+  },
+  {
+    "t": 1798614230576,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "T3y_5Oee-VmJ"
+  },
+  {
+    "t": 1798614256742,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "-n33GnUeU5e1"
+  },
+  {
+    "t": 1798614263303,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "19xfkwPQmNI3"
+  },
+  {
+    "t": 1798614264372,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "dRvmMVFZqk4z"
+  },
+  {
+    "t": 1798614296802,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "GsaSIDYM9Mjb"
+  },
+  {
+    "t": 1798614305941,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "FY9XznAZKuaD"
+  },
+  {
+    "t": 1798614314919,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "14iJ7sKAP-zY"
+  },
+  {
+    "t": 1798614318059,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "8Dt_PmbuVtYf"
+  },
+  {
+    "t": 1798614343173,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "_n8UxGLDBe9N"
+  },
+  {
+    "t": 1798614350597,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "DiAI8ROJHbLw"
+  },
+  {
+    "t": 1798614356735,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "WTePXYzONPv-"
+  },
+  {
+    "t": 1798614377287,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "3Qc8HHvoHbkS"
+  },
+  {
+    "t": 1798614393572,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "DtOyEuyTXVQM"
+  },
+  {
+    "t": 1798614411050,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 2,
+    "u": "xLQuFOXF3xzo"
+  },
+  {
+    "t": 1798614421380,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "IrFnJuG1OPvb"
+  },
+  {
+    "t": 1798614429382,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "VNEqFVBjc_i7"
+  },
+  {
+    "t": 1798614440475,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "EZDNLDXnJGbT"
+  },
+  {
+    "t": 1798614456065,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "DNyDP50N8kx2"
+  },
+  {
+    "t": 1798614473158,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "sY3TIOZ39-MC"
+  },
+  {
+    "t": 1798614489692,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "ELzN9LEUI7EE"
+  },
+  {
+    "t": 1798614507526,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "LFpyx-P3cHlM"
+  },
+  {
+    "t": 1798614515807,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "nJt-Y-T9fdCJ"
+  },
+  {
+    "t": 1798614516021,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "tj2EfFagyYyG"
+  },
+  {
+    "t": 1798614542071,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "d8Bixy-jXIBM"
+  },
+  {
+    "t": 1798614565152,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "ZOHd65VUh0vr"
+  },
+  {
+    "t": 1798614567466,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Vuy4X2x3iQmN"
+  },
+  {
+    "t": 1798614576127,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Asb1pbaNZWvN"
+  },
+  {
+    "t": 1798614577383,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "qzqVeMdgDk3G"
+  },
+  {
+    "t": 1798614608040,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "8BJgOdPcOv6M"
+  },
+  {
+    "t": 1798614612234,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "Pg-h_A9GJJ1i"
+  },
+  {
+    "t": 1798614614602,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 3,
+    "u": "4dHeGlxMJXXo"
+  },
+  {
+    "t": 1798614638280,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "PlrpXRnL51Mq"
+  },
+  {
+    "t": 1798614653026,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "-0qxYDMYFmMR"
+  },
+  {
+    "t": 1798614664288,
+    "day": 6,
+    "c": "jo",
+    "pts": 10,
+    "r": "win",
+    "correct": 4,
+    "u": "pP4BBkmtwgzJ"
+  }
+]
