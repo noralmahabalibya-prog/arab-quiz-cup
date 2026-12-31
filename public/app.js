@@ -377,18 +377,20 @@
       $("choices").innerHTML = q.choices.map((c, i) => '<button class="choice" data-i="' + i + '">' + esc(c) + "</button>").join("");
       $("choices").querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => answer(Number(b.dataset.i))));
     }
+    qTotalMs = (d.question && d.question.timeMs) || 20000;
     qDeadline = Date.now() + d.remainingMs;
     $("oppProgress").textContent = d.mode === "live" ? "منافسك أجاب عن " + d.opponent.answered + " من 5 · مباراة مباشرة 🔴" : "تلعب ضد جولة مسجلة لمنافس من " + (cmap()[d.opponent.country] || {}).name;
     clearInterval(tickTimer);
     tickTimer = setInterval(tick, 150);
     tick();
   }
+  var qTotalMs = 20000;
   function tick() {
     const rem = Math.max(0, qDeadline - Date.now());
     const sec = Math.ceil(rem / 1000);
     $("timer").textContent = sec;
     $("timer").classList.toggle("low", sec <= 3);
-    $("timeFill").style.width = (rem / 10000) * 100 + "%";
+    $("timeFill").style.width = (rem / (qTotalMs || 20000)) * 100 + "%";
     if (rem <= 0 && !answered) answer(-1);
   }
 
