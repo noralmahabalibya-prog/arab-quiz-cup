@@ -1640,6 +1640,9 @@ const BLOCKED_IP_SHA = new Set([
   "621292eb043df34d8a3143bb99e9862380a76c995b4888d276aee1b99e78a4f0",
   "4a6f4b30729077aa0179197771fafe766eda3a1186d7c2637c9bd257010a00ee",
   "8c8dc9cc2ff3d914c4197eb5c380d441831b99fa3cbe9f1a00325ef445a41b21",
+  // 2026-12-31 18:30: Syria fast-answer bursts (guest 16:50-16:53 + 18:17-18:19; "مم" 17:51-18:07) — IP only.
+  "474b52c9882241bc4def7cdf5883a05ee882c5ad7a4552edd87bff1afce34404",
+  "4e4ffa12ff36d46c2d553088d6fc53c4bf61740df07d659cccd602285accb357",
 ]);
 // أسماء محظورة بالمطابقة التامة فقط (بعد trim). لا نحظر "ضيف" لأنه الاسم الافتراضي لكل من يلعب بدون اسم.
 const BLOCKED_NICKS_EXACT = new Set(["هيو", "سوري اخسر عمان"]);
