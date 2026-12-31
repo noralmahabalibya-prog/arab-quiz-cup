@@ -130,7 +130,8 @@ function save() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    saveToFile();
+    // PostgreSQL is durable storage; avoid rewriting the entire ledger locally on every save.
+    if (!(RESTORE && pgPool && storageBackend === "postgres" && !v2SaveFailed)) saveToFile();
     if (RESTORE) { v2MetaDirty = true; if (pgPool && storageBackend === "postgres") writeV2(); return; }
     if (pgPool && storageBackend === "postgres") writePostgres();
   }, 500);
@@ -167,6 +168,7 @@ const RESTORE = (() => {
 const V2_LOG = PG_SCHEMA + ".match_log_v2";
 const V2_STATE = PG_SCHEMA + ".state_v2";
 const persisted = new Set();
+let v2SaveFailed = false;
 let v2MetaAt = 0;
 let v2MetaDirty = false;
 let v2Connecting = false;
@@ -322,8 +324,8 @@ async function saveV2(force) {
 async function writeV2() {
   if (pgWriting) { pgDirty = true; return; }
   pgWriting = true;
-  try { await saveV2(false); }
-  catch (e) { console.error("pg save failed:", e.message); }
+  try { await saveV2(false); v2SaveFailed = false; }
+  catch (e) { v2SaveFailed = true; saveToFile(); console.error("pg save failed:", e.message); }
   finally {
     pgWriting = false;
     if (pgDirty) { pgDirty = false; writeV2(); }
@@ -369,10 +371,19 @@ function dayStage(day) {
   if (day === 7) return "final";
   return null;
 }
+// Incremental score cache: normal play only appends; cleanup replaces state.log.
+let statsCache = null;
 function computeStats() {
-  const s = emptyStats();
-  if (RESTORE) for (const id of Object.keys(s)) if (RESTORE.stats[id]) Object.assign(s[id], RESTORE.stats[id]);
-  for (const e of state.log) {
+  const log = state.log;
+  if (!statsCache || statsCache.log !== log || log.length < statsCache.length ||
+      (statsCache.length > 0 && log[statsCache.length - 1] !== statsCache.last)) {
+    statsCache = { log, length: 0, last: null, stats: emptyStats() };
+    const s = statsCache.stats;
+    if (RESTORE) for (const id of Object.keys(s)) if (RESTORE.stats[id]) Object.assign(s[id], RESTORE.stats[id]);
+  }
+  const s = statsCache.stats;
+  for (let i = statsCache.length; i < log.length; i++) {
+    const e = log[i];
     const st = s[e.c];
     if (!st) continue;
     if (RESTORE && (e.t || 0) <= RESTORE.cutoff) continue;
@@ -388,7 +399,9 @@ function computeStats() {
     st.correct += e.correct || 0;
     if (e.r === "win") st.wins++; else if (e.r === "draw") st.draws++; else st.losses++;
   }
-  return s;
+  statsCache.length = log.length;
+  statsCache.last = log.length ? log[log.length - 1] : null;
+  return Object.fromEntries(Object.entries(s).map(([id, st]) => [id, { ...st }]));
 }
 function sortBy(key) {
   return (a, b) => (b[key] - a[key]) || (b.total - a.total) || (b.correct - a.correct) || a.name.localeCompare(b.name, "ar");

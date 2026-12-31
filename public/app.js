@@ -5,8 +5,23 @@
 
   // الجلسة الآن كوكي موقّع من السيرفر (HttpOnly) يُرسل تلقائياً مع كل طلب
   try { localStorage.removeItem("aqc_sid"); } catch (e) {}
-  let country = localStorage.getItem("aqc_country") || "";
-  $("nick").value = localStorage.getItem("aqc_nick") || "";
+  const fallbackStore = {};
+  const playerStore = {
+    getItem(k) {
+      if (Object.prototype.hasOwnProperty.call(fallbackStore, k)) return fallbackStore[k];
+      try { return localStorage.getItem(k); } catch (e) { return null; }
+    },
+    setItem(k, v) {
+      try { localStorage.setItem(k, v); delete fallbackStore[k]; }
+      catch (e) { fallbackStore[k] = String(v); }
+    },
+    removeItem(k) {
+      delete fallbackStore[k];
+      try { localStorage.removeItem(k); } catch (e) {}
+    }
+  };
+  let country = playerStore.getItem("aqc_country") || "";
+  $("nick").value = playerStore.getItem("aqc_nick") || "";
   const CATS = [
     { id: "all", label: "منوّع", icon: "🎲" },
     { id: "رياضة", label: "رياضة", icon: "⚽" },
@@ -19,14 +34,14 @@
     { id: "أدب ولغة", label: "أدب ولغة", icon: "📚" },
   ];
   let category = "all";
-  try { const saved = localStorage.getItem("aqc_category"); if (saved && CATS.some((c) => c.id === saved)) category = saved; } catch (e) {}
+  try { const saved = playerStore.getItem("aqc_category"); if (saved && CATS.some((c) => c.id === saved)) category = saved; } catch (e) {}
   function renderCategories() {
     const box = $("categories");
     if (!box) return;
     box.innerHTML = CATS.map((c) => '<button type="button" class="catbtn" role="radio" data-id="' + esc(c.id) + '"><span class="ci">' + c.icon + '</span><span class="cn">' + esc(c.label) + "</span></button>").join("");
     box.querySelectorAll(".catbtn").forEach((b) => b.addEventListener("click", () => {
       category = b.dataset.id;
-      try { localStorage.setItem("aqc_category", category); } catch (e) {}
+      try { playerStore.setItem("aqc_category", category); } catch (e) {}
       updateCat();
     }));
     updateCat();
@@ -58,9 +73,27 @@
     return { ok: r.ok, status: r.status, data };
   }
 
+  let loadingTournament = false;
+  let tournamentRetryTimer = null;
+  let showingLoadError = false;
   async function loadTournament() {
+    if (loadingTournament) return;
+    loadingTournament = true;
+    clearTimeout(tournamentRetryTimer);
+    tournamentRetryTimer = null;
     try {
-      const { data } = await api("/api/tournament", { cache: "no-store", credentials: "same-origin" });
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timeout = controller ? setTimeout(() => controller.abort(), 12000) : null;
+      let result;
+      try {
+        const opts = { cache: "no-store", credentials: "same-origin" };
+        if (controller) opts.signal = controller.signal;
+        result = await api("/api/tournament", opts);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      const { ok, data } = result;
+      if (!ok || !data || !data.info || !data.bracket) throw new Error("tournament unavailable");
       T = data;
       // A response started before a selection must not undo the selection.
       if (data.countrySelection && data.countrySelection.restricted && data.countrySelection.lockedCountry) {
@@ -70,13 +103,32 @@
       renderCountries();
       renderHeader();
       renderStandings($("standingsCard"));
-    } catch (e) {}
+      if (showingLoadError) {
+        showingLoadError = false;
+        $("homeError").hidden = true;
+      }
+    } catch (e) {
+      if (!T) {
+        const err = $("homeError");
+        if (err.hidden || showingLoadError) {
+          err.textContent = "تأخر تحميل اللعبة، جارٍ إعادة المحاولة تلقائياً…";
+          err.hidden = false;
+          showingLoadError = true;
+        }
+      }
+      tournamentRetryTimer = setTimeout(() => {
+        tournamentRetryTimer = null;
+        loadTournament();
+      }, 3000 + Math.floor(Math.random() * 3000));
+    } finally {
+      loadingTournament = false;
+    }
   }
 
   let finalLocked = "", choosingCountry = false;
   function finalRestricted() { return Boolean(T && T.info && T.info.stage === "final" && T.countrySelection && T.countrySelection.restricted); }
   function finalKey() { return "aqc_final_country_" + T.info.startsAt; }
-  function remember(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
+  function remember(k, v) { try { if (v) playerStore.setItem(k, v); else playerStore.removeItem(k); } catch (e) {} }
   function lockFinalCountry(id) {
     if (!finalRestricted() || !T.countrySelection.allowed.includes(id)) return;
     finalLocked = id;
@@ -92,7 +144,7 @@
       return;
     }
     let stored = "";
-    try { stored = localStorage.getItem(finalKey()) || ""; } catch (e) {}
+    try { stored = playerStore.getItem(finalKey()) || ""; } catch (e) {}
     if (!finalLocked && T.countrySelection.allowed.includes(stored)) lockFinalCountry(stored);
     if (finalLocked) {
       if (finalLocked !== id) toast("ما تقدرش تبدّل منتخبك في النهائي");
@@ -131,7 +183,7 @@
       const allowed = T.countrySelection.allowed;
       const serverLock = T.countrySelection.lockedCountry;
       let stored = "";
-      try { stored = localStorage.getItem(finalKey()) || ""; } catch (e) {}
+      try { stored = playerStore.getItem(finalKey()) || ""; } catch (e) {}
       const locked = allowed.includes(serverLock) ? serverLock : allowed.includes(finalLocked) ? finalLocked : allowed.includes(stored) ? stored : "";
       if (locked) lockFinalCountry(locked);
       else {
@@ -227,14 +279,14 @@
 
   // ---------- منع تكرار الأسئلة لكل لاعب ----------
   function getSeenQids() {
-    try { const a = JSON.parse(localStorage.getItem("aqc_seen_qids") || "[]"); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; } catch (e) { return []; }
+    try { const a = JSON.parse(playerStore.getItem("aqc_seen_qids") || "[]"); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; } catch (e) { return []; }
   }
   function rememberQid(id) {
     if (!id || typeof id !== "string") return;
     const a = getSeenQids();
     if (a.includes(id)) return;
     a.push(id);
-    try { localStorage.setItem("aqc_seen_qids", JSON.stringify(a.slice(-5000))); } catch (e) {}
+    try { playerStore.setItem("aqc_seen_qids", JSON.stringify(a.slice(-5000))); } catch (e) {}
   }
 
   async function startPlay() {
@@ -247,10 +299,19 @@
     }
     if (!country) { err.textContent = "اختر دولتك أولاً"; err.hidden = false; return; }
     const nick = $("nick").value.trim();
-    localStorage.setItem("aqc_nick", nick);
+    playerStore.setItem("aqc_nick", nick);
     $("playBtn").disabled = true;
     const playingCountry = country;
-    const { ok, status, data } = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ country: playingCountry, nickname: nick, excludeIds: getSeenQids(), category }) });
+    let playResult;
+    try {
+      playResult = await api("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ country: playingCountry, nickname: nick, excludeIds: getSeenQids(), category }) });
+    } catch (e) {
+      $("playBtn").disabled = false;
+      err.textContent = "تعذّر الاتصال باللعبة، حاول مرة أخرى";
+      err.hidden = false;
+      return;
+    }
+    const { ok, status, data } = playResult;
     $("playBtn").disabled = false;
     if (!ok) {
       if (status === 401 && data.sessionReset && !startPlay._retried) { startPlay._retried = true; $("playBtn").disabled = false; return startPlay(); }
@@ -270,14 +331,23 @@
     poll();
   }
 
-  function poll() {
+  function poll(delay) {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(async () => {
       try {
-        const { data } = await api("/api/status");
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timeout = controller ? setTimeout(() => controller.abort(), 12000) : null;
+        let result;
+        try {
+          result = await api("/api/status", controller ? { signal: controller.signal } : undefined);
+        } finally {
+          if (timeout) clearTimeout(timeout);
+        }
+        const { ok, data } = result;
+        if (!ok) { poll(3000); return; }
         if (!handleState(data)) poll();
-      } catch (e) { poll(); }
-    }, 600);
+      } catch (e) { poll(3000); }
+    }, typeof delay === "number" ? delay : 600);
   }
 
   // returns true if no further polling needed
@@ -375,11 +445,11 @@
   // ---------- Telegram subscribe prompt (after 2 completed matches) ----------
   const TG_URL = "https://t.me/Alaadin32";
   function countCompletedMatch(matchId) {
-    let n = parseInt(localStorage.getItem("aqc_matches_played") || "0", 10) || 0;
-    if (matchId && localStorage.getItem("aqc_last_counted_match") === matchId) return n;
+    let n = parseInt(playerStore.getItem("aqc_matches_played") || "0", 10) || 0;
+    if (matchId && playerStore.getItem("aqc_last_counted_match") === matchId) return n;
     n += 1;
-    localStorage.setItem("aqc_matches_played", String(n));
-    if (matchId) localStorage.setItem("aqc_last_counted_match", matchId);
+    playerStore.setItem("aqc_matches_played", String(n));
+    if (matchId) playerStore.setItem("aqc_last_counted_match", matchId);
     return n;
   }
   function tgCardHtml() {
