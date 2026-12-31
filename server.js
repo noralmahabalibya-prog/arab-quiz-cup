@@ -970,7 +970,7 @@ async function initPostgresV2(merge) {
             sids: { ...(localL.sids || {}), ...(dbL.sids || {}) },
             ips: { ...(localL.ips || {}), ...(dbL.ips || {}) },
           };
-        } else if (dbL && localL && (dbL.v === 2) !== (localL.v === 2)) merged.finalCountryLocks = dbL.v === 2 ? dbL : localL;
+        } else if (dbL && localL && (dbL.v === 3) !== (localL.v === 3)) merged.finalCountryLocks = dbL.v === 3 ? dbL : localL;
         else merged.finalCountryLocks = dbL && dbL.startsAt === START ? dbL : (localL && localL.startsAt === START ? localL : (dbL || localL));
       }
       if (dbMeta.autoBan || lm.autoBan) {
@@ -1784,9 +1784,9 @@ function currentFinalCountries() {
 function finalLocks(allowed) {
   if (!state.meta || typeof state.meta !== "object") state.meta = {};
   const existing = state.meta.finalCountryLocks;
-  if (existing && existing.startsAt === START && existing.v === 2 && existing.sids && existing.ips) return existing;
+  if (existing && existing.startsAt === START && existing.v === 3 && existing.sids && existing.ips) return existing;
   // 2026-12-31 18:40: device-only lock restarted fresh; earlier choices are not carried over.
-  const locks = { startsAt: START, v: 2, sids: {}, ips: {} };
+  const locks = { startsAt: START, v: 3, sids: {}, ips: {} }; // 21:02 fresh restart
   state.meta.finalCountryLocks = locks;
   save();
   return locks;
@@ -1796,8 +1796,8 @@ function currentFinalLock(req, allowed) {
   const sid = readSignedSid(req);
   const bySid = sid ? locks.sids[finalSidKey(sid)] : null;
   // IP locks are not enforced: mobile carriers share one IP among many strangers.
-  void bySid; // 2026-12-31 20:41: owner unlocked the flag choice again.
-  return null;
+  // Device (session) lock only; IP locks are not enforced because carriers share IPs.
+  return bySid || null;
 }
 function checkFinalCountry(req, res, sid, country, bind = true) {
   const allowed = currentFinalCountries();
@@ -1810,6 +1810,10 @@ function checkFinalCountry(req, res, sid, country, bind = true) {
   const locks = finalLocks(allowed);
   const sk = finalSidKey(sid), ik = hashIp(getIp(req));
   const a = locks.sids[sk], b = locks.ips[ik];
+  if (a && a !== country) {
+    res.status(409).json({ error: FINAL_SWITCH_ERROR, lockedCountry: a, countryLocked: true });
+    return false;
+  }
   if (bind && (!a || b !== country)) {
     if (!a) locks.sids[sk] = country;
     locks.ips[ik] = country;
