@@ -268,6 +268,16 @@ async function initPostgresV2(merge) {
       const lm = state.meta || {};
       state.rounds = dbRounds.concat(state.rounds).slice(-600);
       const merged = { ...dbMeta, ...lm, migrations: { ...(dbMeta.migrations || {}), ...(lm.migrations || {}) } };
+      if (dbMeta.finalCountryLocks || lm.finalCountryLocks) {
+        const dbL = dbMeta.finalCountryLocks, localL = lm.finalCountryLocks;
+        if (dbL && localL && dbL.startsAt === localL.startsAt) {
+          merged.finalCountryLocks = {
+            ...localL, ...dbL,
+            sids: { ...(localL.sids || {}), ...(dbL.sids || {}) },
+            ips: { ...(localL.ips || {}), ...(dbL.ips || {}) },
+          };
+        } else merged.finalCountryLocks = dbL && dbL.startsAt === START ? dbL : (localL && localL.startsAt === START ? localL : (dbL || localL));
+      }
       if (dbMeta.telemetry || lm.telemetry) merged.telemetry = (dbMeta.telemetry || []).concat(lm.telemetry || []).slice(-1000);
       if (dbMeta.daily && lm.daily) {
         if (dbMeta.daily.day === lm.daily.day) {
@@ -916,6 +926,76 @@ function bumpDaily(ip, now = Date.now()) {
   state.meta.daily.counts[h] = (state.meta.daily.counts[h] || 0) + 1;
 }
 
+// ---------- final stage: only finalists, one fixed team per session and IP ----------
+const FINAL_SWITCH_ERROR = "ما تقدرش تبدّل منتخبك في النهائي";
+function finalSidKey(sid) {
+  return crypto.createHmac("sha256", SESSION_SECRET).update("final-sid:" + String(sid)).digest("hex").slice(0, 24);
+}
+function finalCountries(br) {
+  const f = br && br.final;
+  const ids = f ? [f.a, f.b].filter(Boolean).map((c) => c.id) : [];
+  return ids.sort((a, b) => (a === "om" ? -1 : b === "om" ? 1 : 0));
+}
+// Finalists are determined by completed earlier stages; avoid scanning the whole ledger on every request.
+let cachedFinal = null, cachedFinalAt = 0;
+function currentFinalCountries() {
+  const info = stageInfo();
+  if (info.stage !== "final") return null;
+  if (!cachedFinal || Date.now() - cachedFinalAt > 30000) {
+    cachedFinal = finalCountries(bracket(computeStats(), info));
+    cachedFinalAt = Date.now();
+  }
+  return cachedFinal;
+}
+function finalLocks(allowed) {
+  if (!state.meta || typeof state.meta !== "object") state.meta = {};
+  const existing = state.meta.finalCountryLocks;
+  if (existing && existing.startsAt === START && existing.sids && existing.ips) return existing;
+  const locks = { startsAt: START, sids: {}, ips: {} };
+  const begin = START + 6 * DAY, end = START + 7 * DAY;
+  const history = [];
+  for (const e of (Array.isArray(state.meta.telemetry) ? state.meta.telemetry : [])) {
+    if (e && e.t >= begin && e.t < end && e.ip && allowed.includes(e.country)) history.push({ t: e.t, kind: "ips", key: e.ip, country: e.country });
+  }
+  // telemetry stores only a shortened sid; rounds retain the full session id.
+  for (const r of state.rounds) {
+    if (r && r.t >= begin && r.t < end && r.sid && allowed.includes(r.country)) history.push({ t: r.t, kind: "sids", key: finalSidKey(r.sid), country: r.country });
+  }
+  history.sort((a, b) => a.t - b.t);
+  for (const h of history) if (!Object.prototype.hasOwnProperty.call(locks[h.kind], h.key)) locks[h.kind][h.key] = h.country;
+  state.meta.finalCountryLocks = locks;
+  save();
+  return locks;
+}
+function currentFinalLock(req, allowed) {
+  const locks = finalLocks(allowed);
+  const sid = readSignedSid(req);
+  const bySid = sid ? locks.sids[finalSidKey(sid)] : null;
+  return bySid || locks.ips[hashIp(getIp(req))] || null;
+}
+function checkFinalCountry(req, res, sid, country, bind = true) {
+  const allowed = currentFinalCountries();
+  if (!allowed) return true;
+  if (typeof country !== "string" || !allowed.includes(country)) {
+    const names = allowed.map((id) => CMAP[id].name).join(" و");
+    res.status(403).json({ error: "في النهائي يمكنك اللعب لمنتخبي " + names + " فقط", finalCountryOnly: true });
+    return false;
+  }
+  const locks = finalLocks(allowed);
+  const sk = finalSidKey(sid), ik = hashIp(getIp(req));
+  const a = locks.sids[sk], b = locks.ips[ik];
+  if ((a && a !== country) || (b && b !== country)) {
+    res.status(409).json({ error: FINAL_SWITCH_ERROR, lockedCountry: a || b, countryLocked: true });
+    return false;
+  }
+  if (bind && (!a || !b)) {
+    locks.sids[sk] = country;
+    locks.ips[ik] = country;
+    save();
+  }
+  return true;
+}
+
 // ---------- app ----------
 const app = express();
 app.set("trust proxy", process.env.RENDER ? 1 : false);
@@ -943,7 +1023,28 @@ app.get("/api/storage", async (req, res) => {
   res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog });
 });
 
-app.get("/api/tournament", (req, res) => res.json(tournamentPayload()));
+app.get("/api/tournament", (req, res) => {
+  const payload = tournamentPayload();
+  if (payload.info.stage === "final") {
+    const allowed = finalCountries(payload.bracket);
+    payload.countrySelection = { restricted: true, allowed, lockedCountry: currentFinalLock(req, allowed) };
+  } else payload.countrySelection = { restricted: false };
+  res.set("Cache-Control", "no-store");
+  res.json(payload);
+});
+
+// تثبيت المنتخب عند اختيار العلم في النهائي
+app.post("/api/choose-country", (req, res) => {
+  const blockWhy = botBlockReason(req, null);
+  if (blockWhy) return res.status(403).json({ error: "التشغيل الآلي غير مسموح في المسابقة", blocked: true });
+  const sessionId = requireSession(req, res);
+  if (!sessionId) return;
+  const { country } = req.body || {};
+  if (typeof country !== "string" || !Object.prototype.hasOwnProperty.call(CMAP, country)) return res.status(400).json({ error: "اختر دولتك أولاً" });
+  if (stageInfo().stage !== "final") return res.json({ restricted: false, country });
+  if (!checkFinalCountry(req, res, sessionId, country, true)) return;
+  res.json({ restricted: true, lockedCountry: country });
+});
 app.get("/api/categories", (req, res) => {
   const counts = categoryCounts();
   res.json({ categories: CATEGORIES.map((c) => ({ ...c, count: counts[c.id] })), total: BANK.length });
@@ -1072,6 +1173,7 @@ app.post("/api/play", (req, res) => {
   const sessionId = requireSession(req, res);
   if (!sessionId) return;
   if (!CMAP[country]) return res.status(400).json({ error: "اختر دولتك أولاً" });
+  if (!checkFinalCountry(req, res, sessionId, country, false)) return;
   const nickname = cleanNick(req.body.nickname);
   const ip = getIp(req);
   const now = Date.now();
@@ -1082,16 +1184,24 @@ app.post("/api/play", (req, res) => {
     const m = matches.get(sess.matchId);
     const p = m.players.find((x) => x.sid === sessionId);
     advanceTimeouts(m); finalize(m);
-    if (p && !m.finished) return res.json({ status: "match", ...playerState(m, p) });
+    if (p && !m.finished) {
+      if (!checkFinalCountry(req, res, sessionId, p.country, true)) return;
+      return res.json({ status: "match", ...playerState(m, p), lockedCountry: stageInfo().stage === "final" ? country : null });
+    }
   }
   const inQueue = queue.find((q) => q.sid === sessionId && !q.matchId);
-  if (inQueue) { inQueue.lastSeen = now; return res.json({ status: "waiting" }); }
+  if (inQueue) {
+    if (!checkFinalCountry(req, res, sessionId, inQueue.country, true)) return;
+    inQueue.lastSeen = now;
+    return res.json({ status: "waiting" });
+  }
 
   const lastS = sess ? sess.lastStart || 0 : 0;
   const lastI = ipLast.get(ip) || 0;
   const wait = Math.max(COOLDOWN_MS - (now - lastS), COOLDOWN_MS - (now - lastI));
   if (wait > 0) return res.status(429).json({ error: "انتظر قليلاً قبل المباراة التالية", retryAfterMs: wait });
 
+  if (!checkFinalCountry(req, res, sessionId, country, true)) return;
   sessions.set(sessionId, { ...(sess || {}), lastStart: now, matchId: null });
   ipLast.set(ip, now);
   bumpDaily(ip, now);
