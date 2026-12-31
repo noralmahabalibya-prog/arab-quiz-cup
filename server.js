@@ -51,6 +51,14 @@ function loadFromFile() {
       if (Array.isArray(loaded.log)) state.log = loaded.log;
       if (Array.isArray(loaded.rounds)) state.rounds = loaded.rounds;
       if (loaded.meta && typeof loaded.meta === "object") state.meta = loaded.meta;
+      if (Array.isArray(loaded.pendingRoundTelemetry)) {
+        const ids = new Set(archivePending.map((r) => r.uid));
+        for (const r of loaded.pendingRoundTelemetry) if (r && r.uid && !ids.has(r.uid)) { archivePending.push(r); ids.add(r.uid); }
+      }
+      if (Number.isInteger(loaded.lostRoundTelemetry) && loaded.lostRoundTelemetry > 0 && !archiveLost) {
+        archiveLost = loaded.lostRoundTelemetry;
+        archiveLostSince = Number(loaded.lostRoundTelemetrySince) || Date.now();
+      }
       return true;
     }
   } catch (e) {
@@ -62,7 +70,11 @@ function saveToFile() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmp = DATA_FILE + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(state));
+    flushLocalRoundTelemetry();
+    const data = archivePending.length || archiveLost
+      ? { ...state, pendingRoundTelemetry: archivePending, ...(archiveLost ? { lostRoundTelemetry: archiveLost, lostRoundTelemetrySince: archiveLostSince || Date.now() } : {}) }
+      : state;
+    fs.writeFileSync(tmp, JSON.stringify(data));
     fs.renameSync(tmp, DATA_FILE);
   } catch (e) {
     console.error("state save failed:", e.message);
@@ -180,6 +192,7 @@ function newPool() {
     connectionString: DATABASE_URL.replace(/[?&]sslmode=[^&]*/g, ""),
     ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
     max: 2, idleTimeoutMillis: 30000, connectionTimeoutMillis: 8000, query_timeout: 20000,
+    application_name: TELEMETRY_WRITER,
   });
   pool.on("error", (e) => console.error("pg pool error:", e.message));
   return pool;
@@ -244,6 +257,369 @@ async function restoreJordanPoints(pool) {
 }
 
 
+// ---------- long-term round telemetry ----------
+// Append-only archive. state_v2.meta.telemetry remains the recent 1,000-round window.
+const ROUND_TELEMETRY = PG_SCHEMA + ".round_telemetry_v1";
+const TELEMETRY_WRITER = "arab-quiz-cup-telemetry-v1";
+const LOCAL_TELEMETRY_FILE = path.join(DATA_DIR, "round_telemetry_v1.jsonl");
+let archivePending = [];
+let archiveReady = false;
+let archiveWritePromise = null;
+let archiveLastError = null;
+let archiveLost = 0;
+let archiveLostSince = 0;
+let archiveStatusCache = null;
+let archiveStatusAt = 0;
+
+function queueRoundTelemetry(e, p, day) {
+  const row = { uid: e.tid, t: e.t, data: [
+    e.ip || null, p.ip ? ipBlockDigest(p.ip) : null, e.sid, e.country || null, e.nickname || null,
+    0, e.result, e.correct, e.perQ, e.rejectedFast, (e.flagged ? 1 : 0) | (p.voided ? 2 : 0), null, day, 0
+  ] };
+  if (archivePending.length >= 100000) {
+    archiveLost++;
+    if (!archiveLostSince) archiveLostSince = Date.now();
+    archiveLastError = "pending queue full";
+    return null;
+  }
+  archivePending.push(row);
+  return row;
+}
+
+function decodeRoundTelemetry(r) {
+  const d = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+  return {
+    tid: r.uid, t: Number(r.t), ip: d[0] || null, ipBlockSha: d[1] || null, sid: d[2], country: d[3], nickname: d[4],
+    pts: d[5], result: d[6], correct: d[7], perQ: d[8] || [], rejectedFast: d[9] || 0,
+    flagged: Boolean(d[10] & 1), voided: Boolean(d[10] & 2), ledgerUid: d[11] || null,
+    day: d[12], recovered: Boolean(d[13]),
+    ...(d[14] ? { ghost: d[14] } : {}),
+  };
+}
+
+async function initRoundTelemetry(pool) {
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(20261231, 16220)");
+    const s = PG_SCHEMA;
+    const exists = await client.query(
+      "SELECT to_regclass($1) AS name, EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'capture_round_telemetry_v1' AND tgrelid = to_regclass($2)) AS trigger",
+      [ROUND_TELEMETRY, V2_STATE]);
+    if (!exists.rows[0].name || !exists.rows[0].trigger) {
+      // Serialize installation with writes from the previous deployment.
+      await client.query("LOCK TABLE " + V2_STATE + " IN SHARE ROW EXCLUSIVE MODE");
+      await client.query("CREATE TABLE IF NOT EXISTS " + ROUND_TELEMETRY + " (uid text PRIMARY KEY, t bigint NOT NULL, data jsonb NOT NULL)");
+      await client.query("CREATE INDEX IF NOT EXISTS round_telemetry_v1_t_idx ON " + ROUND_TELEMETRY + " (t)");
+      await client.query("CREATE TABLE IF NOT EXISTS " + s + ".round_telemetry_gaps_v1 (uid text PRIMARY KEY, t bigint NOT NULL, reason text NOT NULL)");
+      const end = START + 7 * DAY;
+      await client.query(
+        "CREATE OR REPLACE FUNCTION " + s + ".archive_meta_telemetry_v1(items jsonb) RETURNS void LANGUAGE plpgsql AS $fn$ " +
+        "BEGIN " +
+        "IF items IS NULL OR jsonb_typeof(items) <> 'array' THEN RETURN; END IF; " +
+        "INSERT INTO " + s + ".round_telemetry_v1 (uid, t, data) " +
+        "SELECT COALESCE(NULLIF(e->>'tid', ''), 'L' || md5(e::text) || CASE WHEN n > 1 THEN '-' || n::text ELSE '' END), " +
+        "(e->>'t')::bigint, jsonb_build_array(" +
+        "e->'ip', NULL::text, e->'sid', e->'country', e->'nickname', " +
+        "CASE WHEN COALESCE((e->>'flagged')::boolean, false) OR e->>'result' = 'void' THEN 0 " +
+        "WHEN (e->>'t')::bigint >= " + end + " THEN 0 " +
+        "WHEN e->>'result' = 'win' THEN 10 WHEN e->>'result' = 'draw' THEN 3 WHEN e->>'result' = 'loss' THEN 0 ELSE NULL END, " +
+        "e->'result', COALESCE((e->>'correct')::integer, 0), COALESCE(e->'perQ', '[]'::jsonb), COALESCE((e->>'rejectedFast')::integer, 0), " +
+        "CASE WHEN COALESCE((e->>'flagged')::boolean, false) OR e->>'result' = 'void' THEN 3 ELSE 0 END, NULL::text, " +
+        "LEAST(8, GREATEST(1, FLOOR(((e->>'t')::bigint - " + START + ")::numeric / " + DAY + ")::integer + 1)), 1) " +
+        "FROM (SELECT value AS e, row_number() OVER (PARTITION BY value ORDER BY ordinality) AS n " +
+        "FROM jsonb_array_elements(items) WITH ORDINALITY " +
+        "WHERE jsonb_typeof(value) = 'object' AND (value->>'t') ~ '^[0-9]+$') q " +
+        "ON CONFLICT (uid) DO NOTHING; END $fn$");
+      await client.query(
+        "CREATE OR REPLACE FUNCTION " + s + ".capture_round_telemetry_v1() RETURNS trigger LANGUAGE plpgsql AS $fn$ " +
+        "BEGIN " +
+        "IF NEW.id = 1 AND COALESCE(current_setting('application_name', true), '') <> '" + TELEMETRY_WRITER + "' THEN " +
+        "BEGIN " +
+        "IF TG_OP = 'INSERT' THEN PERFORM " + s + ".archive_meta_telemetry_v1(NEW.meta->'telemetry'); " +
+        "ELSIF (OLD.meta->'telemetry') IS DISTINCT FROM (NEW.meta->'telemetry') THEN " +
+        "PERFORM " + s + ".archive_meta_telemetry_v1(OLD.meta->'telemetry'); " +
+        "PERFORM " + s + ".archive_meta_telemetry_v1(NEW.meta->'telemetry'); END IF; " +
+        "EXCEPTION WHEN OTHERS THEN " +
+        "RAISE WARNING 'round telemetry capture failed: %', SQLERRM; " +
+        "BEGIN INSERT INTO " + s + ".round_telemetry_gaps_v1(uid,t,reason) VALUES " +
+        "(md5(clock_timestamp()::text || random()::text), (EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint, 'legacy capture failed'); " +
+        "EXCEPTION WHEN OTHERS THEN NULL; END; " +
+        "END; END IF; RETURN NULL; END $fn$");
+      await client.query("DROP TRIGGER IF EXISTS capture_round_telemetry_v1 ON " + V2_STATE);
+      await client.query("CREATE TRIGGER capture_round_telemetry_v1 AFTER INSERT OR UPDATE ON " + V2_STATE +
+        " FOR EACH ROW EXECUTE PROCEDURE " + s + ".capture_round_telemetry_v1()");
+    }
+    await client.query("SELECT " + s + ".archive_meta_telemetry_v1(meta->'telemetry') FROM " + V2_STATE + " WHERE id = 1");
+    await client.query("COMMIT");
+    archiveReady = true;
+  } catch (e) {
+    if (client) { try { await client.query("ROLLBACK"); } catch (_) {} }
+    archiveReady = false;
+    archiveLastError = "archive initialization failed";
+    console.error("round telemetry init failed:", e.message);
+  } finally {
+    if (client) client.release();
+  }
+}
+
+function removeArchivePending(rows) {
+  const done = new Set(rows);
+  archivePending = archivePending.filter((r) => !done.has(r));
+}
+function flushLocalRoundTelemetry() {
+  if (DATABASE_URL || !archivePending.length) return;
+  try {
+    const rows = archivePending.slice();
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(LOCAL_TELEMETRY_FILE, rows.map((r) => JSON.stringify(r) + String.fromCharCode(10)).join(""));
+    removeArchivePending(rows);
+  } catch (e) {
+    archiveLastError = "local archive write failed";
+    console.error("round telemetry local save failed:", e.message);
+  }
+}
+
+async function flushRoundTelemetry() {
+  while (archiveWritePromise) {
+    const running = archiveWritePromise;
+    await running;
+    if (archiveWritePromise === running) archiveWritePromise = null;
+  }
+  if (!archivePending.length && !archiveLost && archiveReady) return;
+  archiveWritePromise = (async () => {
+    try {
+      if (!pgPool || storageBackend !== "postgres") return;
+      if (!archiveReady) await initRoundTelemetry(pgPool);
+      if (!archiveReady) return;
+      while (archivePending.length) {
+        const b = archivePending.slice(0, 1000);
+        await pgPool.query(
+          "INSERT INTO " + ROUND_TELEMETRY + " (uid, t, data) SELECT * FROM unnest($1::text[], $2::bigint[], $3::jsonb[]) " +
+          "ON CONFLICT (uid) DO UPDATE SET data = EXCLUDED.data WHERE " + ROUND_TELEMETRY + ".data->>13 = '1'",
+          [b.map((r) => r.uid), b.map((r) => r.t), b.map((r) => JSON.stringify(r.data))]);
+        removeArchivePending(b);
+      }
+      if (archiveLost) {
+        const lost = archiveLost;
+        await pgPool.query("INSERT INTO " + PG_SCHEMA + ".round_telemetry_gaps_v1(uid,t,reason) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+          [crypto.randomBytes(12).toString("base64url"), archiveLostSince || Date.now(), "pending queue lost " + lost + " rounds"]);
+        archiveLost -= lost;
+        if (!archiveLost) archiveLostSince = 0;
+      }
+      archiveLastError = null;
+    } catch (e) {
+      archiveLastError = "archive write failed";
+      console.error("round telemetry save failed:", e.message);
+      saveToFile();
+    }
+  })();
+  const current = archiveWritePromise;
+  try { await current; }
+  finally { if (archiveWritePromise === current) archiveWritePromise = null; }
+}
+function mergeRetainedTelemetry(archived, recent) {
+  const out = archived.slice();
+  const ids = new Set(archived.map((e) => e.tid).filter(Boolean));
+  const key = (e) => JSON.stringify([e.t, e.ip || null, e.sid == null ? "" : String(e.sid), e.country || null,
+    e.nickname || null, e.result || null, e.correct || 0, e.perQ || [], e.rejectedFast || 0, Boolean(e.flagged || e.result === "void")]);
+  const counts = new Map();
+  for (const e of archived) { const k = key(e); counts.set(k, (counts.get(k) || 0) + 1); }
+  const seen = new Map();
+  for (const e of Array.isArray(recent) ? recent : []) {
+    if (!e) continue;
+    if (e.tid) {
+      if (!ids.has(e.tid)) { out.push(e); ids.add(e.tid); }
+      continue;
+    }
+    const k = key(e), n = (seen.get(k) || 0) + 1;
+    seen.set(k, n);
+    if (n > (counts.get(k) || 0)) out.push(e);
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+async function loadRetainedTelemetry(db, from = 0, to = null) {
+  const available = await db.query("SELECT to_regclass($1) AS archive", [ROUND_TELEMETRY]);
+  if (!available.rows[0] || !available.rows[0].archive) return [];
+  const gaps = await db.query("SELECT uid FROM " + PG_SCHEMA + ".round_telemetry_gaps_v1 WHERE t >= $1 LIMIT 1", [from]);
+  if (gaps.rows.length || archiveLost) throw new Error("retained telemetry has a recorded gap");
+  const upper = to === null ? "9223372036854775807" : to + 2;
+  const r = await db.query(
+    "(SELECT uid, t, data FROM " + ROUND_TELEMETRY + " WHERE t < $1 ORDER BY t DESC LIMIT 1) UNION ALL " +
+    "(SELECT uid, t, data FROM " + ROUND_TELEMETRY + " WHERE t >= $1 AND t <= $2) ORDER BY t, uid",
+    [from, upper]);
+  return r.rows.map(decodeRoundTelemetry);
+}
+
+async function cleanupTelemetrySources(client, meta, from, to) {
+  await client.query("SAVEPOINT retained_telemetry_read");
+  try {
+    const archived = await loadRetainedTelemetry(client, from, to);
+    await client.query("RELEASE SAVEPOINT retained_telemetry_read");
+    if (!archived.length) return [];
+    const recent = (Array.isArray(meta && meta.telemetry) ? meta.telemetry : []).filter((e) => e && e.t >= from - 2 && e.t <= to + 2);
+    return [{ source: "retained round telemetry", telemetry: mergeRetainedTelemetry(archived, recent) }];
+  } catch (e) {
+    await client.query("ROLLBACK TO SAVEPOINT retained_telemetry_read");
+    await client.query("RELEASE SAVEPOINT retained_telemetry_read");
+    console.error("round telemetry read failed:", e.message);
+    return [];
+  }
+}
+
+function readLocalRoundTelemetry() {
+  const rows = [];
+  if (fs.existsSync(LOCAL_TELEMETRY_FILE)) {
+    for (const line of fs.readFileSync(LOCAL_TELEMETRY_FILE, "utf8").split("\n")) {
+      if (line.trim()) rows.push(decodeRoundTelemetry(JSON.parse(line)));
+    }
+  }
+  for (const r of archivePending) rows.push(decodeRoundTelemetry(r));
+  return rows;
+}
+
+function indexTelemetryTime(telemetry) {
+  const index = new Map();
+  for (const e of telemetry) {
+    if (!e || e.flagged || e.result === "void") continue;
+    const k = e.country + ":" + e.t;
+    if (!index.has(k)) index.set(k, []);
+    index.get(k).push(e);
+  }
+  return (e, country) => {
+    let out = [];
+    for (let d = 0; d <= 2; d++) {
+      const a = index.get(country + ":" + (e.t - d));
+      if (a) out = out.concat(a);
+    }
+    return out;
+  };
+}
+
+// Read-only planner for future guarded deductions.
+// target: { key, country, from, to, ip } or use ipBlockSha / sid instead of ip.
+// The returned status "applied" means an exact plan is available; nothing is written.
+async function planFutureRetainedDeduction(client, target, now = Date.now()) {
+  const base = { at: now, status: "skipped", removedPoints: 0, removedRounds: 0, entries: [], adjustment: null, source: "retained round telemetry" };
+  const skip = (reason) => ({ ...base, reason });
+  if (!target || !target.key || !CMAP[target.country] || !Number.isFinite(target.from) || !Number.isFinite(target.to) || target.from >= target.to)
+    return skip("invalid deduction target");
+  const selectors = ["ip", "ipBlockSha", "sid"].filter((k) => typeof target[k] === "string" && target[k].length > 0);
+  if (selectors.length !== 1) return skip("provide exactly one player identifier");
+  const uid = "adj_" + target.key;
+  class Stop extends Error {}
+  const stop = (reason) => { throw new Stop(reason); };
+  await client.query("SAVEPOINT future_telemetry_plan");
+  try {
+    const previous = new Set();
+    const checkRecord = (key, rec) => {
+      if (key === target.key) stop("deduction already recorded");
+      if (rec && rec.status === "applied" && Array.isArray(rec.entries))
+        for (const e of rec.entries) if (e && e.u) previous.add(e.u);
+    };
+    const existing = await client.query("SELECT to_regclass($1) AS name", [OMAN_CLEANUP_AUDIT]);
+    if (existing.rows[0] && existing.rows[0].name) {
+      const audit = await client.query("SELECT id, record FROM " + OMAN_CLEANUP_AUDIT);
+      for (const row of audit.rows) checkRecord(row.id, row.record);
+    }
+    const adjustment = await client.query("SELECT uid FROM " + V2_LOG + " WHERE uid = $1", [uid]);
+    if (adjustment.rows.length) stop("adjustment already exists");
+    const archived = await loadRetainedTelemetry(client, target.from, target.to);
+    const sr = await client.query("SELECT meta->'telemetry' AS telemetry, meta->'migrations' AS migrations FROM " + V2_STATE + " WHERE id = 1");
+    const migrations = sr.rows[0] && sr.rows[0].migrations || {};
+    for (const [key, rec] of Object.entries(migrations)) checkRecord(key, rec);
+    const recent = (sr.rows[0] && Array.isArray(sr.rows[0].telemetry) ? sr.rows[0].telemetry : [])
+      .filter((e) => e && e.t >= target.from && e.t <= target.to);
+    const telemetry = mergeRetainedTelemetry(archived, recent);
+    if (!telemetry.length || telemetry[0].t > target.from) stop("telemetry for the start of this session is no longer retained");
+
+    const selector = selectors[0];
+    const relatedIps = new Set();
+    if (selector === "ipBlockSha")
+      for (const e of telemetry) if (e && e.ipBlockSha === target.ipBlockSha && e.ip) relatedIps.add(e.ip);
+    const mine = [];
+    for (const e of telemetry) {
+      if (!e || e.country !== target.country || e.t < target.from || e.t >= target.to) continue;
+      if (e[selector] === target[selector]) { mine.push(e); continue; }
+      if (selector === "ipBlockSha" && !e.ipBlockSha && (relatedIps.has(e.ip) || !e.ip))
+        stop("some older rounds lack the IP block digest; use the hashed IP");
+    }
+    if (!mine.length) stop("no matching retained rounds");
+    if (selector === "sid" && new Set(mine.map((e) => e.ip)).size > 1) stop("shortened session id matches more than one IP");
+
+    const lr = await client.query("SELECT uid AS u, t, day, c, pts, r, correct, ghost FROM " + V2_LOG +
+      " WHERE c = $1 AND t >= $2 AND t < $3 ORDER BY seq", [target.country, target.from, target.to + 3]);
+    const log = lr.rows.map((e) => ({ ...e, t: Number(e.t) }));
+    const byUid = new Map(log.map((e) => [e.u, e]));
+    const byTime = new Map();
+    for (const e of log) {
+      if (!byTime.has(e.t)) byTime.set(e.t, []);
+      byTime.get(e.t).push(e);
+    }
+    const owners = indexTelemetryTime(telemetry);
+    const used = new Set(), entries = [];
+    let voidedRounds = 0;
+    const points = (r) => r === "win" ? 10 : r === "draw" ? 3 : r === "loss" ? 0 : null;
+    for (const t of mine) {
+      if (t.flagged || t.voided || t.result === "void") { voidedRounds++; continue; }
+      if (points(t.result) === null) stop("unknown round result");
+      if (t.day > 7 && t.pts === 0) continue;
+      const matches = (e, o) => e && o && e.c === target.country && !e.ghost && o.country === target.country &&
+        e.r === o.result && (e.correct || 0) === (o.correct || 0) && e.pts === points(o.result) &&
+        e.t >= o.t && e.t <= o.t + 2 && (!o.day || e.day === o.day);
+      let found;
+      if (t.ledgerUid) found = [byUid.get(t.ledgerUid)].filter(Boolean);
+      else {
+        found = [];
+        for (let d = 0; d <= 2; d++) for (const e of byTime.get(t.t + d) || []) if (matches(e, t)) found.push(e);
+      }
+      if (found.length !== 1 || !matches(found[0], t) || (t.pts !== undefined && t.pts !== null && t.pts !== found[0].pts))
+        stop("missing or ambiguous ledger entry");
+      const e = found[0];
+      if (!e.u || used.has(e.u)) stop("ledger entry is not unique");
+      if (previous.has(e.u)) stop("ledger entry was included in an earlier cleanup");
+      const possible = owners(e, target.country).filter((o) => matches(e, o));
+      if (t.ledgerUid) {
+        if (possible.some((o) => o !== t && (!o.ledgerUid || o.ledgerUid === t.ledgerUid))) stop("ledger entry matches more than one telemetry record");
+      } else if (possible.length !== 1) stop("ledger entry matches more than one telemetry record");
+      used.add(e.u);
+      entries.push({ u: e.u, t: e.t, day: e.day, c: e.c, pts: e.pts, r: e.r, correct: e.correct || 0 });
+    }
+    if (new Set(entries.map((e) => e.day)).size > 1) stop("deduction spans multiple tournament days");
+    const total = entries.reduce((a, e) => a + e.pts, 0);
+    await client.query("RELEASE SAVEPOINT future_telemetry_plan");
+    return { ...base, status: "applied", reason: null, removedPoints: total, removedRounds: entries.length,
+      scoringRounds: entries.filter((e) => e.pts > 0).length, voidedRounds, entries,
+      adjustment: total > 0 ? { t: now, day: entries[0].day, c: target.country, pts: -total, r: "adjust", correct: 0, u: uid } : null };
+  } catch (e) {
+    await client.query("ROLLBACK TO SAVEPOINT future_telemetry_plan");
+    await client.query("RELEASE SAVEPOINT future_telemetry_plan");
+    return skip(e instanceof Stop ? e.message : "retained telemetry unavailable or incomplete");
+  }
+}
+
+async function roundTelemetryStatus() {
+  try {
+    if (!RESTORE) return null;
+    if (!pgPool || storageBackend !== "postgres") return null;
+    if (!archiveReady) return { ok: false, table: ROUND_TELEMETRY, pending: archivePending.length, error: archiveLastError || "not initialized" };
+    if (!archiveStatusCache || Date.now() - archiveStatusAt > 15000) {
+      const r = await pgPool.query("SELECT (SELECT count(*)::int FROM " + ROUND_TELEMETRY + ") AS rounds, " +
+        "(SELECT min(t) FROM " + ROUND_TELEMETRY + ") AS first, (SELECT max(t) FROM " + ROUND_TELEMETRY + ") AS last, " +
+        "pg_total_relation_size($1::regclass)::bigint AS bytes", [ROUND_TELEMETRY]);
+      const x = r.rows[0];
+      archiveStatusCache = { table: ROUND_TELEMETRY, rounds: x.rounds, first: x.first === null ? null : Number(x.first),
+        last: x.last === null ? null : Number(x.last), bytes: Number(x.bytes), retention: "all rounds; no automatic pruning" };
+      archiveStatusAt = Date.now();
+    }
+    return { ok: !archiveLastError, ...archiveStatusCache, pending: archivePending.length, ...(archiveLastError ? { error: archiveLastError } : {}) };
+  } catch (e) {
+    return { ok: false, table: ROUND_TELEMETRY, pending: archivePending.length, error: "query failed" };
+  }
+}
+
 // ---------- 2026-12-31: one-time removal of points from one Oman cheater ----------
 const OMAN_CLEANUP_KEY = "cleanup_oman_cheater_20261231";
 const OMAN_CLEANUP_UID = "adj_" + OMAN_CLEANUP_KEY;
@@ -295,6 +671,7 @@ function planOmanCleanup(log, meta, now = Date.now()) {
   };
   const used = new Set();
   let voided = 0;
+  const ownersAt = indexTelemetryTime(telemetry);
   for (const t of mine) {
     if (t.flagged || t.result === "void") { voided++; continue; }
     if (points(t.result) === null) return skip("unknown round result");
@@ -302,7 +679,7 @@ function planOmanCleanup(log, meta, now = Date.now()) {
     if (found.length !== 1) return skip("missing or ambiguous ledger entry");
     const e = found[0];
     if (!e.u || used.has(e.u)) return skip("ledger entry is not unique");
-    const owners = telemetry.filter((o) => o && !o.flagged && o.result !== "void" && o.country === "om" && matches(e, o));
+    const owners = ownersAt(e, "om").filter((o) => matches(e, o));
     if (owners.length !== 1) return skip("ledger entry matches more than one telemetry record");
     used.add(e.u);
     candidates.push({ u: e.u, t: e.t, day: e.day, c: e.c, pts: e.pts, r: e.r, correct: e.correct || 0 });
@@ -340,6 +717,12 @@ async function omanCleanupPostgres(pool) {
       const lr = await client.query("SELECT uid AS u, t, day, c, pts, r, correct, ghost FROM " + V2_LOG + " WHERE day = 7 AND c = 'om' AND t >= $1 AND t < $2 ORDER BY seq", [OMAN_CLEANUP_FROM, OMAN_CLEANUP_END]);
       const log = lr.rows.map((e) => ({ ...e, t: Number(e.t) }));
       record = planOmanCleanup(log, meta);
+      if (record.status !== "applied") {
+        for (const alt of await cleanupTelemetrySources(client, meta, OMAN_CLEANUP_FROM, OMAN_CLEANUP_END)) {
+          const candidate = planOmanCleanup(log, { telemetry: alt.telemetry });
+          if (candidate.status === "applied") { record = { ...candidate, source: alt.source }; break; }
+        }
+      }
       if (record.adjustment) {
         const a = record.adjustment;
         await client.query("INSERT INTO " + V2_LOG + " (uid, t, day, c, pts, r, correct, ghost) VALUES ($1,$2,$3,$4,$5,$6,$7,false)", [a.u, a.t, a.day, a.c, a.pts, a.r, a.correct]);
@@ -414,6 +797,7 @@ function planSyriaCleanup(log, meta, target, now = Date.now(), previousEntries =
   const previous = new Set(previousEntries.map((e) => e && e.u).filter(Boolean));
   const candidates = [];
   let voided = 0;
+  const ownersAt = indexTelemetryTime(telemetry);
   for (const t of mine) {
     if (t.flagged || t.result === "void") { voided++; continue; }
     if (points(t.result) === null) return skip("unknown round result");
@@ -423,8 +807,7 @@ function planSyriaCleanup(log, meta, target, now = Date.now(), previousEntries =
     const e = found[0];
     if (!e.u || used.has(e.u)) return skip("ledger entry is not unique");
     if (previous.has(e.u)) return skip("ledger entry was included in an earlier cleanup");
-    const owners = telemetry.filter((o) => o && !o.flagged && o.result !== "void" && o.country === "sy" &&
-      e.t >= o.t && e.t <= o.t + 2 && matches(e, o));
+    const owners = ownersAt(e, "sy").filter((o) => matches(e, o));
     if (owners.length !== 1) return skip("ledger entry matches more than one telemetry record");
     used.add(e.u);
     candidates.push({ u: e.u, t: e.t, day: e.day, c: e.c, pts: e.pts, r: e.r, correct: e.correct || 0 });
@@ -449,7 +832,8 @@ function planSyriaWithFallback(log, meta, target, alternatives, previousEntries)
 }
 
 async function syriaAlternativeSources(client) {
-  const alternatives = [];
+  const current = await client.query("SELECT meta->'telemetry' AS telemetry FROM " + V2_STATE + " WHERE id = 1");
+  const alternatives = await cleanupTelemetrySources(client, current.rows[0] || {}, SYRIA_CLEANUP_FROM, SYRIA_CLEANUP_END);
   // Legacy snapshot; normally it predates these sessions, but check it before skipping.
   const legacy = await client.query("SELECT to_regclass($1) AS name", [PG_SCHEMA + ".state"]);
   if (legacy.rows[0] && legacy.rows[0].name) {
@@ -553,6 +937,7 @@ async function initPostgresV2(merge) {
     await pool.query("CREATE SCHEMA IF NOT EXISTS " + PG_SCHEMA);
     await pool.query("CREATE TABLE IF NOT EXISTS " + V2_LOG + " (seq bigserial PRIMARY KEY, uid text NOT NULL UNIQUE, t bigint NOT NULL, day integer NOT NULL, c text NOT NULL, pts integer NOT NULL, r text NOT NULL, correct integer NOT NULL DEFAULT 0, ghost boolean NOT NULL DEFAULT false)");
     await pool.query("CREATE TABLE IF NOT EXISTS " + V2_STATE + " (id integer PRIMARY KEY, rounds jsonb NOT NULL DEFAULT '[]'::jsonb, meta jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT now())");
+    await initRoundTelemetry(pool);
     const jordanRestored = await restoreJordanPoints(pool);
     const omanCleanup = await omanCleanupPostgres(pool);
     const syriaCleanup = await syriaCleanupPostgres(pool);
@@ -620,14 +1005,11 @@ async function initPostgresV2(merge) {
   }
 }
 async function saveV2(force) {
-  const pending = state.log.filter((e) => e && !persisted.has(entryUid(e)));
-  for (let i = 0; i < pending.length; i += 1000) {
-    const b = pending.slice(i, i + 1000);
-    await pgPool.query(
-      "INSERT INTO " + V2_LOG + " (uid, t, day, c, pts, r, correct, ghost) SELECT * FROM unnest($1::text[], $2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[], $7::int[], $8::bool[]) ON CONFLICT (uid) DO NOTHING",
-      [b.map((e) => e.u), b.map((e) => e.t), b.map((e) => e.day), b.map((e) => e.c), b.map((e) => e.pts), b.map((e) => e.r), b.map((e) => e.correct || 0), b.map((e) => Boolean(e.ghost))]
-    );
-    for (const e of b) persisted.add(e.u);
+  try {
+    await saveV2Ledger();
+  } finally {
+    // Archive failures retain their queue and do not prevent saving the game itself.
+    await flushRoundTelemetry();
   }
   if (v2MetaDirty && (force || Date.now() - v2MetaAt > 10000)) {
     v2MetaDirty = false;
@@ -638,6 +1020,17 @@ async function saveV2(force) {
       );
       v2MetaAt = Date.now();
     } catch (e) { v2MetaDirty = true; throw e; }
+  }
+}
+async function saveV2Ledger() {
+  const pending = state.log.filter((e) => e && !persisted.has(entryUid(e)));
+  for (let i = 0; i < pending.length; i += 1000) {
+    const b = pending.slice(i, i + 1000);
+    await pgPool.query(
+      "INSERT INTO " + V2_LOG + " (uid, t, day, c, pts, r, correct, ghost) SELECT * FROM unnest($1::text[], $2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[], $7::int[], $8::bool[]) ON CONFLICT (uid) DO NOTHING",
+      [b.map((e) => e.u), b.map((e) => e.t), b.map((e) => e.day), b.map((e) => e.c), b.map((e) => e.pts), b.map((e) => e.r), b.map((e) => e.correct || 0), b.map((e) => Boolean(e.ghost))]
+    );
+    for (const e of b) persisted.add(e.u);
   }
 }
 async function writeV2() {
@@ -1041,8 +1434,10 @@ function recordTelemetry(p, m, res, flagged, reason) {
     t: Date.now(), ip: p.ipHash || null, sid: String(p.sid || "").slice(0, 8), country: p.country, nickname: p.nickname,
     mode: m.mode, correct: p.correct, totalMs: p.totalMs, perQ: p.answers.map((x) => x.ms),
     rejectedFast: p.rejectedFast || 0, result: res ? res.r : null, flagged: Boolean(flagged), reason: reason || null,
+    tid: crypto.randomBytes(9).toString("base64url"),
   });
   state.meta.telemetry = list.slice(-1000);
+  return queueRoundTelemetry(list[list.length - 1], p, dayNow());
 }
 
 // ---------- automatic ban for two consecutive matches without answers ----------
@@ -1136,12 +1531,17 @@ function finalize(m) {
     const pts = res.r === "win" ? 10 : res.r === "draw" ? 3 : 0;
     res.points = pts;
     res.voided = Boolean(p.voided);
-    recordTelemetry(p, m, res, p.voided, p.voidReason);
+    const archived = recordTelemetry(p, m, res, p.voided, p.voidReason);
+    if (archived) archived.data[12] = day;
     if (p.voided) {
       console.log("anticheat: voided round country=" + p.country + " nick=" + JSON.stringify(p.nickname) + " correct=" + p.correct + " totalMs=" + p.totalMs + " reason=" + p.voidReason);
       continue;
     }
-    if (day <= 7) state.log.push({ t: Date.now(), day, c: p.country, pts, r: res.r, correct: p.correct });
+    if (day <= 7) {
+      const entry = { t: Date.now(), day, c: p.country, pts, r: res.r, correct: p.correct };
+      state.log.push(entry);
+      if (archived) { archived.data[5] = pts; archived.data[11] = entryUid(entry); }
+    }
     // تسجيل الجولة كخصم مسجل لاحقاً
     state.rounds.push({ sid: p.sid, country: p.country, nickname: p.nickname, correct: p.correct, totalMs: p.totalMs, perQ: p.answers.map((x) => ({ ok: x.ok, ms: x.ms })), used: 0, t: Date.now(), cat: m.category || "all" });
     // نقاط الخصم المسجل الحقيقي إذا فاز على اللاعب (بحد أقصى 3 مرات لكل جولة)
@@ -1455,7 +1855,8 @@ app.get("/api/storage", async (req, res) => {
     } else if (!DATABASE_URL && state.meta && state.meta.migrations) {
       syriaCleanup = Object.fromEntries(SYRIA_CLEANUP_TARGETS.map((t) => [t.id, syriaCleanupSummary(state.meta.migrations[t.key])]));
     }
-    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff, jordanPointsRestore, omanCleanup, syriaCleanup });
+    const roundTelemetry = await roundTelemetryStatus();
+    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff, jordanPointsRestore, omanCleanup, syriaCleanup, roundTelemetry });
   }
   if (pgPool && storageBackend === "postgres") {
     try { const r = await pgPool.query(`SELECT jsonb_array_length(log) AS n, jsonb_array_length(rounds) AS m, updated_at FROM ${PG_SCHEMA}.state WHERE id = 1`); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }
@@ -1499,6 +1900,29 @@ function requireAdmin(req, res) {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) { res.status(404).end(); return false; }
   return true;
 }
+
+app.get("/api/admin/round-telemetry", async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  try {
+    const from = req.query.from === undefined ? 0 : Number(req.query.from);
+    const to = req.query.to === undefined ? Date.now() : Number(req.query.to);
+    const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 500));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    if (![from, to, limit, offset].every(Number.isSafeInteger) || from < 0 || to < from) return res.status(400).json({ error: "invalid range" });
+    let rows;
+    if (RESTORE && pgPool && storageBackend === "postgres") {
+      const r = await pgPool.query("SELECT uid, t, data FROM " + ROUND_TELEMETRY +
+        " WHERE t >= $1 AND t <= $2 ORDER BY t, uid LIMIT $3 OFFSET $4", [from, to, limit + 1, offset]);
+      rows = r.rows.map(decodeRoundTelemetry);
+    } else if (!DATABASE_URL) {
+      rows = readLocalRoundTelemetry().filter((e) => e.t >= from && e.t <= to).sort((a, b) => a.t - b.t).slice(offset, offset + limit + 1);
+    } else return res.status(503).json({ error: "retained telemetry unavailable" });
+    res.set("Cache-Control", "no-store");
+    res.json({ rounds: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null });
+  } catch (e) {
+    res.status(503).json({ error: "retained telemetry unavailable" });
+  }
+});
 
 app.get("/api/admin/dump", (req, res) => {
   if (!requireAdmin(req, res)) return;
@@ -1862,7 +2286,14 @@ async function main() {
   // Local JSON mode only. Production never deducts points from a fallback file.
   if (!DATABASE_URL && !state.meta.migrations[OMAN_CLEANUP_KEY]) {
     for (const e of state.log) entryUid(e);
-    const record = planOmanCleanup(state.log, state.meta);
+    let record = planOmanCleanup(state.log, state.meta);
+    if (record.status !== "applied") {
+      try {
+        const archived = mergeRetainedTelemetry(readLocalRoundTelemetry(), state.meta.telemetry);
+        const candidate = planOmanCleanup(state.log, { telemetry: archived });
+        if (candidate.status === "applied") record = { ...candidate, source: "retained round telemetry" };
+      } catch (e) { console.error("round telemetry read failed:", e.message); }
+    }
     state.meta.migrations[OMAN_CLEANUP_KEY] = record;
     if (record.adjustment) state.log.push(record.adjustment);
     statsCache = null;
@@ -1874,9 +2305,16 @@ async function main() {
     const previous = [];
     for (const rec of Object.values(state.meta.migrations))
       if (rec && rec.status === "applied" && Array.isArray(rec.entries)) previous.push(...rec.entries);
+    let localAlternatives = null;
     for (const target of SYRIA_CLEANUP_TARGETS) {
       if (state.meta.migrations[target.key] || state.log.some((e) => e && e.u === target.uid)) continue;
-      const record = planSyriaWithFallback(state.log, state.meta, target, [], previous);
+      if (!localAlternatives) {
+        try {
+          const archived = mergeRetainedTelemetry(readLocalRoundTelemetry(), state.meta.telemetry);
+          localAlternatives = archived.length ? [{ source: "retained round telemetry", telemetry: archived }] : [];
+        } catch (e) { console.error("round telemetry read failed:", e.message); localAlternatives = []; }
+      }
+      const record = planSyriaWithFallback(state.log, state.meta, target, localAlternatives, previous);
       state.meta.migrations[target.key] = record;
       if (record.adjustment) state.log.push(record.adjustment);
       if (record.status === "applied") previous.push(...record.entries);
