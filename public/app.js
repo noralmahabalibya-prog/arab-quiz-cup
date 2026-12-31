@@ -305,7 +305,7 @@
       if (status === 401 && data.sessionReset && !startPlay._retried) { startPlay._retried = true; $("playBtn").disabled = false; return startPlay(); }
       startPlay._retried = false;
       if (data.finalCountryOnly) loadTournament();
-      if (status === 429) err.textContent = "انتظر " + Math.ceil((data.retryAfterMs || 15000) / 1000) + " ثانية قبل المباراة التالية";
+      if (status === 429) err.textContent = (data.retryAfterMs || 0) > 60000 && data.error ? data.error : "انتظر " + Math.ceil((data.retryAfterMs || 15000) / 1000) + " ثانية قبل المباراة التالية";
       else err.textContent = data.error || "حدث خطأ، حاول مرة أخرى";
       err.hidden = false;
       return;

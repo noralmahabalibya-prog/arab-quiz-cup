@@ -20,6 +20,9 @@ const COOLDOWN_MS = 15000;
 // حماية من البوتات: أقل زمن بشري مقبول
 const MIN_ANSWER_MS = 1200; // أي إجابة أسرع من 1.2 ثانية تُرفض
 const MIN_ROUND_MS = 6500; // أي جولة كاملة أسرع من 6.5 ثانية تُعتبر غير بشرية ولا تُحتسب
+const HOURLY_SESSION_CAP = 20; // max new matches per session per rolling hour
+const FAST_PATTERN_MS = 2500; // a round with 4+ answers under 2.5 s earns nothing
+const sessionHourly = new Map();
 const DAILY_MATCH_CAP = 50; // حد المباريات اليومي لكل IP حقيقي
 const FAST_ERROR = "إجابة سريعة جداً، خذ وقتك في القراءة!";
 
@@ -1420,6 +1423,7 @@ function roundVoidReason(p) {
   if ((p.rejectedFast || 0) >= 2) return "rejected_fast_2plus";
   if (p.totalMs < MIN_ROUND_MS) return "round_under_" + MIN_ROUND_MS + "ms";
   if (answered.length >= 3 && answered.some((a) => a.ms < MIN_ANSWER_MS)) return "answer_under_" + MIN_ANSWER_MS + "ms";
+  if (answered.filter((a) => a.ms < FAST_PATTERN_MS).length >= 4) return "fast_pattern_4of5_under_" + FAST_PATTERN_MS + "ms";
   if (answered.length >= 3) {
     const avg = answered.reduce((t, a) => t + a.ms, 0) / answered.length;
     if (avg < MIN_ANSWER_MS) return "avg_under_" + MIN_ANSWER_MS + "ms";
@@ -2077,11 +2081,18 @@ app.post("/api/play", (req, res) => {
   const lastI = ipLast.get(ip) || 0;
   const wait = Math.max(COOLDOWN_MS - (now - lastS), COOLDOWN_MS - (now - lastI));
   if (wait > 0) return res.status(429).json({ error: "انتظر قليلاً قبل المباراة التالية", retryAfterMs: wait });
+  const hourly = (sessionHourly.get(sessionId) || []).filter((t) => now - t < 3600000);
+  if (hourly.length >= HOURLY_SESSION_CAP) {
+    const retry = 3600000 - (now - hourly[0]);
+    return res.status(429).json({ error: "وصلت الحد (" + HOURLY_SESSION_CAP + " مباراة في الساعة). ارجع بعد " + Math.ceil(retry / 60000) + " دقيقة", retryAfterMs: retry });
+  }
 
   if (!checkFinalCountry(req, res, sessionId, country, true)) return;
   sessions.set(sessionId, { ...(sess || {}), lastStart: now, matchId: null });
   ipLast.set(ip, now);
   bumpDaily(ip, now);
+  hourly.push(now); sessionHourly.set(sessionId, hourly);
+  if (sessionHourly.size > 50000) for (const [k, v] of sessionHourly) if (!v.length || now - v[v.length - 1] > 3600000) sessionHourly.delete(k);
   save();
   queue.push({ sid: sessionId, country, nickname, ip, joinedAt: now, lastSeen: now, matchId: null, excludeIds: cleanExclude(req.body.excludeIds), category: cleanCategory(req.body.category) });
   tryMatchmake();
