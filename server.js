@@ -362,6 +362,191 @@ async function omanCleanupPostgres(pool) {
   }
 }
 
+// ---------- 2026-12-31: one-time removal of points from three Syria cheaters ----------
+// Reuses the existing cleanup audit table with separate keys, preserving the earlier Oman record.
+// Each adjustment can be reversed by deleting the ledger row whose uid is the recorded adjustment uid.
+const SYRIA_CLEANUP_END = Date.parse("2027-01-01T00:00:00+02:00");
+const SYRIA_CLEANUP_TARGETS = [{"id":"syria1","from":1798724220000,"windows":[[1798724276016,1798724276041],[1798724316391,1798724316415]],"intervals":[[1798724294916,1798724300197],[1798724329632,1798724338911],[1798724352333,1798724360796],[1798724373455,1798724382668],[1798724397211,1798724403408],[1798724416685,1798724425132],[1798724437412,1798724454063],[1798724469219,1798724477935],[1798724492834,1798724499684],[1798724550464,1798724572623],[1798724588293,1798724610183],[1798724629317,1798724649471]]},{"id":"syria2","from":1798724370000,"windows":[[1798724388980,1798724389005],[1798724410037,1798724410061],[1798724427416,1798724427492],[1798724443640,1798724443664],[1798724458592,1798724458617],[1798724477763,1798724477788],[1798724507894,1798724507919],[1798724523720,1798724523751],[1798724558885,1798724558910]],"intervals":[[1798724538717,1798724547878],[1798724574469,1798724586410],[1798724598172,1798724606815],[1798724618982,1798724627695],[1798724638093,1798724700005]]},{"id":"syria3","from":1798719600000,"windows":[[1798719618980,1798719619005],[1798719653994,1798719654018],[1798719658064,1798719658088],[1798719677412,1798719677437],[1798719708337,1798719708362],[1798719709654,1798719709678],[1798719847589,1798719847615],[1798719855454,1798719855479],[1798719912341,1798719912366],[1798719944468,1798719944493],[1798719962832,1798719962893],[1798719992799,1798719992890],[1798720042363,1798720042388],[1798720103419,1798720103446],[1798720119018,1798720119043],[1798720152849,1798720152874],[1798720169692,1798720169717],[1798720206643,1798720206668],[1798720225785,1798720225810],[1798720336326,1798720336351],[1798720349958,1798720349983],[1798720363781,1798720363806],[1798720382676,1798720382701],[1798720417460,1798720417485],[1798720479429,1798720479454],[1798720631172,1798720631197],[1798720652067,1798720652091],[1798720678276,1798720678301],[1798720697524,1798720697601]],"intervals":[]}].map((t) => {
+  const key = "cleanup_" + t.id + "_cheater_20261231";
+  return { ...t, key, uid: "adj_" + key };
+});
+const SYRIA_CLEANUP_FROM = Math.min(...SYRIA_CLEANUP_TARGETS.map((t) => t.from));
+
+function syriaIdentify(telemetry, target) {
+  const first = target.windows[0];
+  const ids = new Set(telemetry.filter((e) => e && e.ip && e.country === "sy" &&
+    e.t >= first[0] && e.t <= first[1]).map((e) => e.ip));
+  return [...ids].filter((h) =>
+    target.windows.every(([from, to]) => telemetry.filter((e) =>
+      e && e.ip === h && e.country === "sy" && e.t >= from && e.t <= to).length === 1) &&
+    target.intervals.every(([from, to]) => telemetry.filter((e) =>
+      e && e.ip === h && e.country === "sy" && e.t >= from && e.t <= to).length === 1));
+}
+
+function planSyriaCleanup(log, meta, target, now = Date.now(), previousEntries = [], source = "current telemetry") {
+  const telemetry = Array.isArray(meta && meta.telemetry) ? meta.telemetry : [];
+  const matching = syriaIdentify(telemetry, target);
+  const ip = matching.length === 1 ? matching[0] : null;
+  const mine = ip ? telemetry.filter((e) => e && e.ip === ip && e.t >= target.from &&
+    e.t < SYRIA_CLEANUP_END && e.country === "sy") : [];
+  const base = { at: now, status: "skipped", source, removedPoints: 0, removedRounds: 0, scoringRounds: 0,
+    voidedRounds: 0, entries: [], adjustment: null, telemetryFirst: telemetry.length ? telemetry[0].t : null,
+    retainedTargetRounds: mine.length };
+  const skip = (reason) => ({ ...base, reason });
+  if (START !== Date.parse("2026-12-25T00:00:00+02:00")) return skip("different tournament");
+  if (!telemetry.length || !Number.isFinite(telemetry[0].t) || telemetry[0].t > target.from)
+    return skip("telemetry for the start of this session is no longer retained");
+  if (!ip) return skip("could not uniquely identify the player's stored IP hash");
+  for (const other of SYRIA_CLEANUP_TARGETS) {
+    if (other.id === target.id) continue;
+    if (syriaIdentify(telemetry, other).includes(ip)) return skip("two cleanup targets identify the same IP");
+  }
+  const points = (r) => r === "win" ? 10 : r === "draw" ? 3 : r === "loss" ? 0 : null;
+  const matches = (e, t) => e && e.day === 7 && e.c === "sy" && !e.ghost && e.r === t.result &&
+    (e.correct || 0) === (t.correct || 0) && e.pts === points(t.result) && e.t >= t.t && e.t <= t.t + 2;
+  const byTime = new Map();
+  for (const e of log) {
+    if (!e || e.day !== 7 || e.c !== "sy" || e.ghost || e.r === "adjust") continue;
+    if (!byTime.has(e.t)) byTime.set(e.t, []);
+    byTime.get(e.t).push(e);
+  }
+  const used = new Set();
+  const previous = new Set(previousEntries.map((e) => e && e.u).filter(Boolean));
+  const candidates = [];
+  let voided = 0;
+  for (const t of mine) {
+    if (t.flagged || t.result === "void") { voided++; continue; }
+    if (points(t.result) === null) return skip("unknown round result");
+    const found = [];
+    for (let d = 0; d <= 2; d++) for (const e of byTime.get(t.t + d) || []) if (matches(e, t)) found.push(e);
+    if (found.length !== 1) return skip("missing or ambiguous ledger entry");
+    const e = found[0];
+    if (!e.u || used.has(e.u)) return skip("ledger entry is not unique");
+    if (previous.has(e.u)) return skip("ledger entry was included in an earlier cleanup");
+    const owners = telemetry.filter((o) => o && !o.flagged && o.result !== "void" && o.country === "sy" &&
+      e.t >= o.t && e.t <= o.t + 2 && matches(e, o));
+    if (owners.length !== 1) return skip("ledger entry matches more than one telemetry record");
+    used.add(e.u);
+    candidates.push({ u: e.u, t: e.t, day: e.day, c: e.c, pts: e.pts, r: e.r, correct: e.correct || 0 });
+  }
+  const total = candidates.reduce((a, e) => a + e.pts, 0);
+  const adjustment = total > 0 ? { t: now, day: 7, c: "sy", pts: -total, r: "adjust", correct: 0, u: target.uid } : null;
+  return { ...base, status: "applied", reason: null, removedPoints: total, removedRounds: candidates.length,
+    scoringRounds: candidates.filter((e) => e.pts > 0).length, voidedRounds: voided, entries: candidates, adjustment };
+}
+
+function planSyriaWithFallback(log, meta, target, alternatives, previousEntries) {
+  const primary = planSyriaCleanup(log, meta, target, Date.now(), previousEntries);
+  const checked = ["current telemetry"];
+  if (primary.status === "applied") return { ...primary, checkedSources: checked };
+  for (const alt of alternatives || []) {
+    checked.push(alt.source);
+    if (!Array.isArray(alt.telemetry) || !alt.telemetry.length) continue;
+    const p = planSyriaCleanup(log, { telemetry: alt.telemetry }, target, Date.now(), previousEntries, alt.source);
+    if (p.status === "applied") return { ...p, checkedSources: checked };
+  }
+  return { ...primary, checkedSources: checked };
+}
+
+async function syriaAlternativeSources(client) {
+  const alternatives = [];
+  // Legacy snapshot; normally it predates these sessions, but check it before skipping.
+  const legacy = await client.query("SELECT to_regclass($1) AS name", [PG_SCHEMA + ".state"]);
+  if (legacy.rows[0] && legacy.rows[0].name) {
+    await client.query("SAVEPOINT syria_legacy_read");
+    try {
+      const r = await client.query("SELECT meta->'telemetry' AS telemetry FROM " + PG_SCHEMA + ".state WHERE id = 1");
+      alternatives.push({ source: "legacy state telemetry", telemetry: r.rows[0] ? r.rows[0].telemetry : [] });
+      await client.query("RELEASE SAVEPOINT syria_legacy_read");
+    } catch (_) {
+      await client.query("ROLLBACK TO SAVEPOINT syria_legacy_read");
+      await client.query("RELEASE SAVEPOINT syria_legacy_read");
+      alternatives.push({ source: "legacy state telemetry (unavailable)", telemetry: [] });
+    }
+  }
+  // Check any additional stored metadata snapshots in this schema for retained telemetry.
+  await client.query("SAVEPOINT syria_other_read");
+  try {
+    const cols = await client.query(
+      "SELECT table_name FROM information_schema.columns WHERE table_schema = $1 AND column_name = 'meta' AND data_type = 'jsonb' AND table_name NOT IN ('state', 'state_v2') ORDER BY table_name",
+      [PG_SCHEMA]);
+    for (const col of cols.rows) {
+      const name = col.table_name.replace(/"/g, '""');
+      const r = await client.query('SELECT meta->\'telemetry\' AS telemetry FROM "' + PG_SCHEMA + '"."' + name + '" WHERE meta ? \'telemetry\' LIMIT 20');
+      for (let i = 0; i < r.rows.length; i++)
+        alternatives.push({ source: col.table_name + " telemetry " + (i + 1), telemetry: r.rows[i].telemetry });
+    }
+    await client.query("RELEASE SAVEPOINT syria_other_read");
+  } catch (_) {
+    await client.query("ROLLBACK TO SAVEPOINT syria_other_read");
+    await client.query("RELEASE SAVEPOINT syria_other_read");
+    alternatives.push({ source: "other stored telemetry (unavailable)", telemetry: [] });
+  }
+  return alternatives;
+}
+
+async function syriaCleanupPostgres(pool) {
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(20261231, 14170)");
+    await client.query("CREATE TABLE IF NOT EXISTS " + OMAN_CLEANUP_AUDIT + " (id text PRIMARY KEY, record jsonb NOT NULL)");
+    const audit = await client.query("SELECT id, record FROM " + OMAN_CLEANUP_AUDIT);
+    const records = new Map(audit.rows.map((r) => [r.id, r.record]));
+    const sr = await client.query("SELECT rounds, meta FROM " + V2_STATE + " WHERE id = 1 FOR UPDATE");
+    if (!sr.rows[0]) throw new Error("state row missing");
+    const meta = sr.rows[0].meta || {};
+    const migrations = meta.migrations || {};
+    const result = {};
+    let log = null, alternatives = null;
+    const previous = [];
+    for (const rec of records.values()) if (rec && rec.status === "applied" && Array.isArray(rec.entries)) previous.push(...rec.entries);
+
+    for (const target of SYRIA_CLEANUP_TARGETS) {
+      const adj = await client.query("SELECT uid, t, day, c, pts, r, correct FROM " + V2_LOG + " WHERE uid = $1", [target.uid]);
+      let record = records.get(target.key) || migrations[target.key] || null;
+      if (!record) {
+        if (adj.rows.length) throw new Error("adjustment exists without audit record; leaving it unchanged");
+        if (!log) {
+          const lr = await client.query("SELECT uid AS u, t, day, c, pts, r, correct, ghost FROM " + V2_LOG +
+            " WHERE day = 7 AND c = 'sy' AND t >= $1 AND t < $2 ORDER BY seq", [SYRIA_CLEANUP_FROM, SYRIA_CLEANUP_END]);
+          log = lr.rows.map((e) => ({ ...e, t: Number(e.t) }));
+          alternatives = await syriaAlternativeSources(client);
+        }
+        record = planSyriaWithFallback(log, meta, target, alternatives, previous);
+        if (record.adjustment) {
+          const a = record.adjustment;
+          await client.query("INSERT INTO " + V2_LOG + " (uid, t, day, c, pts, r, correct, ghost) VALUES ($1,$2,$3,$4,$5,$6,$7,false)",
+            [a.u, a.t, a.day, a.c, a.pts, a.r, a.correct]);
+        }
+        if (record.status === "applied") previous.push(...record.entries);
+      }
+      await client.query("INSERT INTO " + OMAN_CLEANUP_AUDIT + " (id, record) VALUES ($1,$2::jsonb) ON CONFLICT (id) DO NOTHING",
+        [target.key, JSON.stringify(record)]);
+      if (!migrations[target.key] || JSON.stringify(migrations[target.key]) !== JSON.stringify(record)) {
+        await client.query("UPDATE " + V2_STATE + " SET meta = jsonb_set(COALESCE(meta, '{}'::jsonb), '{migrations}', COALESCE(meta->'migrations', '{}'::jsonb) || jsonb_build_object($1::text, $2::jsonb), true) WHERE id = 1",
+          [target.key, JSON.stringify(record)]);
+      }
+      result[target.key] = record;
+    }
+    await client.query("COMMIT");
+    for (const target of SYRIA_CLEANUP_TARGETS)
+      console.log("SYRIA_CLEANUP_20261231 " + target.id + " " + JSON.stringify(syriaCleanupSummary(result[target.key])));
+    return result;
+  } catch (e) {
+    if (client) { try { await client.query("ROLLBACK"); } catch (_) {} }
+    console.error("SYRIA_CLEANUP_20261231 failed:", e.message);
+    return null;
+  } finally {
+    if (client) client.release();
+  }
+}
+function syriaCleanupSummary(m) {
+  if (!m) return null;
+  return { ...omanCleanupSummary(m), source: m.source || null, checkedSources: m.checkedSources || [] };
+}
+
 async function initPostgresV2(merge) {
   const pool = newPool();
   try {
@@ -370,6 +555,7 @@ async function initPostgresV2(merge) {
     await pool.query("CREATE TABLE IF NOT EXISTS " + V2_STATE + " (id integer PRIMARY KEY, rounds jsonb NOT NULL DEFAULT '[]'::jsonb, meta jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT now())");
     const jordanRestored = await restoreJordanPoints(pool);
     const omanCleanup = await omanCleanupPostgres(pool);
+    const syriaCleanup = await syriaCleanupPostgres(pool);
     const lr = await pool.query("SELECT uid, t, day, c, pts, r, correct, ghost FROM " + V2_LOG + " ORDER BY seq");
     const sr = await pool.query("SELECT rounds, meta FROM " + V2_STATE + " WHERE id = 1");
     const fromDb = lr.rows.map((x) => {
@@ -418,6 +604,10 @@ async function initPostgresV2(merge) {
     if (omanCleanup) {
       if (!state.meta.migrations || typeof state.meta.migrations !== "object") state.meta.migrations = {};
       state.meta.migrations[OMAN_CLEANUP_KEY] = omanCleanup;
+    }
+    if (syriaCleanup) {
+      if (!state.meta.migrations || typeof state.meta.migrations !== "object") state.meta.migrations = {};
+      Object.assign(state.meta.migrations, syriaCleanup);
     }
     pgPool = pool;
     storageBackend = "postgres";
@@ -1037,6 +1227,10 @@ const BLOCKED_IP_SHA = new Set([
   "f9eda72e836ba102036c792bf1aa10af97fa40a49cdd6afa3a77ab48b71e1cc9",
   // 2026-12-31: Oman guest — IP only; "ضيف" remains allowed for other players.
   "c429668ea0d545f960a5575791dc9e17da0b00be5af3c509b30c16eef70e5c31",
+  // 2026-12-31: three Syria cheaters — IP only; nicknames remain allowed.
+  "621292eb043df34d8a3143bb99e9862380a76c995b4888d276aee1b99e78a4f0",
+  "4a6f4b30729077aa0179197771fafe766eda3a1186d7c2637c9bd257010a00ee",
+  "8c8dc9cc2ff3d914c4197eb5c380d441831b99fa3cbe9f1a00325ef445a41b21",
 ]);
 // أسماء محظورة بالمطابقة التامة فقط (بعد trim). لا نحظر "ضيف" لأنه الاسم الافتراضي لكل من يلعب بدون اسم.
 const BLOCKED_NICKS_EXACT = new Set(["هيو", "سوري اخسر عمان"]);
@@ -1244,7 +1438,24 @@ app.get("/api/storage", async (req, res) => {
         }
       } catch (e) { omanCleanup = { error: "query failed" }; }
     }
-    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff, jordanPointsRestore, omanCleanup });
+    let syriaCleanup = null;
+    if (pgPool && storageBackend === "postgres") {
+      try {
+        syriaCleanup = {};
+        for (const target of SYRIA_CLEANUP_TARGETS) {
+          const r = await pgPool.query("SELECT record FROM " + OMAN_CLEANUP_AUDIT + " WHERE id = $1", [target.key]);
+          const summary = r.rows[0] ? syriaCleanupSummary(r.rows[0].record) : null;
+          if (summary) {
+            const a = await pgPool.query("SELECT uid, t, day, c, pts, r FROM " + V2_LOG + " WHERE uid = $1", [target.uid]);
+            summary.persistedAdjustment = a.rows[0] ? { ...a.rows[0], t: Number(a.rows[0].t) } : null;
+          }
+          syriaCleanup[target.id] = summary;
+        }
+      } catch (e) { syriaCleanup = { error: "query failed" }; }
+    } else if (!DATABASE_URL && state.meta && state.meta.migrations) {
+      syriaCleanup = Object.fromEntries(SYRIA_CLEANUP_TARGETS.map((t) => [t.id, syriaCleanupSummary(state.meta.migrations[t.key])]));
+    }
+    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff, jordanPointsRestore, omanCleanup, syriaCleanup });
   }
   if (pgPool && storageBackend === "postgres") {
     try { const r = await pgPool.query(`SELECT jsonb_array_length(log) AS n, jsonb_array_length(rounds) AS m, updated_at FROM ${PG_SCHEMA}.state WHERE id = 1`); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }
@@ -1657,6 +1868,22 @@ async function main() {
     statsCache = null;
     save();
     console.log("OMAN_CLEANUP_20261231 " + JSON.stringify(omanCleanupSummary(record)));
+  }
+  if (!DATABASE_URL && SYRIA_CLEANUP_TARGETS.some((t) => !state.meta.migrations[t.key])) {
+    for (const e of state.log) entryUid(e);
+    const previous = [];
+    for (const rec of Object.values(state.meta.migrations))
+      if (rec && rec.status === "applied" && Array.isArray(rec.entries)) previous.push(...rec.entries);
+    for (const target of SYRIA_CLEANUP_TARGETS) {
+      if (state.meta.migrations[target.key] || state.log.some((e) => e && e.u === target.uid)) continue;
+      const record = planSyriaWithFallback(state.log, state.meta, target, [], previous);
+      state.meta.migrations[target.key] = record;
+      if (record.adjustment) state.log.push(record.adjustment);
+      if (record.status === "applied") previous.push(...record.entries);
+      console.log("SYRIA_CLEANUP_20261231 " + target.id + " " + JSON.stringify(syriaCleanupSummary(record)));
+    }
+    statsCache = null;
+    save();
   }
   app.listen(PORT, "0.0.0.0", () => console.log("arab-quiz-cup listening on " + PORT));
 }
