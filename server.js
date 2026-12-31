@@ -1784,7 +1784,8 @@ function currentFinalLock(req, allowed) {
   const sid = readSignedSid(req);
   const bySid = sid ? locks.sids[finalSidKey(sid)] : null;
   // IP locks are not enforced: mobile carriers share one IP among many strangers.
-  return bySid || null;
+  void bySid; // team lock removed at owner's request: players choose freely.
+  return null;
 }
 function checkFinalCountry(req, res, sid, country, bind = true) {
   const allowed = currentFinalCountries();
@@ -1797,10 +1798,6 @@ function checkFinalCountry(req, res, sid, country, bind = true) {
   const locks = finalLocks(allowed);
   const sk = finalSidKey(sid), ik = hashIp(getIp(req));
   const a = locks.sids[sk], b = locks.ips[ik];
-  if (a && a !== country) {
-    res.status(409).json({ error: FINAL_SWITCH_ERROR, lockedCountry: a, countryLocked: true });
-    return false;
-  }
   if (bind && (!a || b !== country)) {
     if (!a) locks.sids[sk] = country;
     locks.ips[ik] = country;
