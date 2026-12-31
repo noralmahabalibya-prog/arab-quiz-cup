@@ -20,9 +20,7 @@ const COOLDOWN_MS = 15000;
 // حماية من البوتات: أقل زمن بشري مقبول
 const MIN_ANSWER_MS = 1200; // أي إجابة أسرع من 1.2 ثانية تُرفض
 const MIN_ROUND_MS = 6500; // أي جولة كاملة أسرع من 6.5 ثانية تُعتبر غير بشرية ولا تُحتسب
-const HOURLY_SESSION_CAP = 20; // max new matches per session per rolling hour
 const FAST_PATTERN_MS = 2500; // a round with 4+ answers under 2.5 s earns nothing
-const sessionHourly = new Map();
 const DAILY_MATCH_CAP = 50; // حد المباريات اليومي لكل IP حقيقي
 const FAST_ERROR = "إجابة سريعة جداً، خذ وقتك في القراءة!";
 
@@ -966,13 +964,14 @@ async function initPostgresV2(merge) {
       const merged = { ...dbMeta, ...lm, migrations: { ...(dbMeta.migrations || {}), ...(lm.migrations || {}) } };
       if (dbMeta.finalCountryLocks || lm.finalCountryLocks) {
         const dbL = dbMeta.finalCountryLocks, localL = lm.finalCountryLocks;
-        if (dbL && localL && dbL.startsAt === localL.startsAt) {
+        if (dbL && localL && dbL.startsAt === localL.startsAt && dbL.v === localL.v) {
           merged.finalCountryLocks = {
             ...localL, ...dbL,
             sids: { ...(localL.sids || {}), ...(dbL.sids || {}) },
             ips: { ...(localL.ips || {}), ...(dbL.ips || {}) },
           };
-        } else merged.finalCountryLocks = dbL && dbL.startsAt === START ? dbL : (localL && localL.startsAt === START ? localL : (dbL || localL));
+        } else if (dbL && localL && (dbL.v === 2) !== (localL.v === 2)) merged.finalCountryLocks = dbL.v === 2 ? dbL : localL;
+        else merged.finalCountryLocks = dbL && dbL.startsAt === START ? dbL : (localL && localL.startsAt === START ? localL : (dbL || localL));
       }
       if (dbMeta.autoBan || lm.autoBan) {
         const d = dbMeta.autoBan || {}, l = lm.autoBan || {};
@@ -1778,19 +1777,9 @@ function currentFinalCountries() {
 function finalLocks(allowed) {
   if (!state.meta || typeof state.meta !== "object") state.meta = {};
   const existing = state.meta.finalCountryLocks;
-  if (existing && existing.startsAt === START && existing.sids && existing.ips) return existing;
-  const locks = { startsAt: START, sids: {}, ips: {} };
-  const begin = START + 6 * DAY, end = START + 7 * DAY;
-  const history = [];
-  for (const e of (Array.isArray(state.meta.telemetry) ? state.meta.telemetry : [])) {
-    if (e && e.t >= begin && e.t < end && e.ip && allowed.includes(e.country)) history.push({ t: e.t, kind: "ips", key: e.ip, country: e.country });
-  }
-  // telemetry stores only a shortened sid; rounds retain the full session id.
-  for (const r of state.rounds) {
-    if (r && r.t >= begin && r.t < end && r.sid && allowed.includes(r.country)) history.push({ t: r.t, kind: "sids", key: finalSidKey(r.sid), country: r.country });
-  }
-  history.sort((a, b) => a.t - b.t);
-  for (const h of history) if (!Object.prototype.hasOwnProperty.call(locks[h.kind], h.key)) locks[h.kind][h.key] = h.country;
+  if (existing && existing.startsAt === START && existing.v === 2 && existing.sids && existing.ips) return existing;
+  // 2026-12-31 18:40: device-only lock restarted fresh; earlier choices are not carried over.
+  const locks = { startsAt: START, v: 2, sids: {}, ips: {} };
   state.meta.finalCountryLocks = locks;
   save();
   return locks;
@@ -1800,8 +1789,8 @@ function currentFinalLock(req, allowed) {
   const sid = readSignedSid(req);
   const bySid = sid ? locks.sids[finalSidKey(sid)] : null;
   // IP locks are not enforced: mobile carriers share one IP among many strangers.
-  void bySid; // team lock removed at owner's request: players choose freely.
-  return null;
+  // Device (session) lock only; IP locks are not enforced because carriers share IPs.
+  return bySid || null;
 }
 function checkFinalCountry(req, res, sid, country, bind = true) {
   const allowed = currentFinalCountries();
@@ -1814,6 +1803,10 @@ function checkFinalCountry(req, res, sid, country, bind = true) {
   const locks = finalLocks(allowed);
   const sk = finalSidKey(sid), ik = hashIp(getIp(req));
   const a = locks.sids[sk], b = locks.ips[ik];
+  if (a && a !== country) {
+    res.status(409).json({ error: FINAL_SWITCH_ERROR, lockedCountry: a, countryLocked: true });
+    return false;
+  }
   if (bind && (!a || b !== country)) {
     if (!a) locks.sids[sk] = country;
     locks.ips[ik] = country;
@@ -2081,18 +2074,11 @@ app.post("/api/play", (req, res) => {
   const lastI = ipLast.get(ip) || 0;
   const wait = Math.max(COOLDOWN_MS - (now - lastS), COOLDOWN_MS - (now - lastI));
   if (wait > 0) return res.status(429).json({ error: "انتظر قليلاً قبل المباراة التالية", retryAfterMs: wait });
-  const hourly = (sessionHourly.get(sessionId) || []).filter((t) => now - t < 3600000);
-  if (hourly.length >= HOURLY_SESSION_CAP) {
-    const retry = 3600000 - (now - hourly[0]);
-    return res.status(429).json({ error: "وصلت الحد (" + HOURLY_SESSION_CAP + " مباراة في الساعة). ارجع بعد " + Math.ceil(retry / 60000) + " دقيقة", retryAfterMs: retry });
-  }
 
   if (!checkFinalCountry(req, res, sessionId, country, true)) return;
   sessions.set(sessionId, { ...(sess || {}), lastStart: now, matchId: null });
   ipLast.set(ip, now);
   bumpDaily(ip, now);
-  hourly.push(now); sessionHourly.set(sessionId, hourly);
-  if (sessionHourly.size > 50000) for (const [k, v] of sessionHourly) if (!v.length || now - v[v.length - 1] > 3600000) sessionHourly.delete(k);
   save();
   queue.push({ sid: sessionId, country, nickname, ip, joinedAt: now, lastSeen: now, matchId: null, excludeIds: cleanExclude(req.body.excludeIds), category: cleanCategory(req.body.category) });
   tryMatchmake();
