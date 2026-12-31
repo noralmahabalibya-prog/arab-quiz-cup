@@ -95,10 +95,6 @@
       const { ok, data } = result;
       if (!ok || !data || !data.info || !data.bracket) throw new Error("tournament unavailable");
       T = data;
-      // A response started before a selection must not undo the selection.
-      if (data.countrySelection && data.countrySelection.restricted && data.countrySelection.lockedCountry) {
-        finalLocked = data.countrySelection.lockedCountry;
-      }
       serverOffset = data.info.now - Date.now();
       renderCountries();
       renderHeader();
@@ -130,10 +126,10 @@
   function finalKey() { return "aqc_final_country_" + T.info.startsAt; }
   function remember(k, v) { try { if (v) playerStore.setItem(k, v); else playerStore.removeItem(k); } catch (e) {} }
   function lockFinalCountry(id) {
+    // Free choice during the final: remember the last selection without restricting the next one.
     if (!finalRestricted() || !T.countrySelection.allowed.includes(id)) return;
-    finalLocked = id;
+    finalLocked = "";
     country = id;
-    remember(finalKey(), id);
     remember("aqc_country", id);
   }
   async function chooseCountry(id) {
@@ -141,14 +137,6 @@
       country = id;
       remember("aqc_country", id);
       updateSel();
-      return;
-    }
-    let stored = "";
-    try { stored = playerStore.getItem(finalKey()) || ""; } catch (e) {}
-    if (!finalLocked && T.countrySelection.allowed.includes(stored)) lockFinalCountry(stored);
-    if (finalLocked) {
-      if (finalLocked !== id) toast("ما تقدرش تبدّل منتخبك في النهائي");
-      renderCountries();
       return;
     }
     if (choosingCountry || !T.countrySelection.allowed.includes(id)) return;
@@ -160,15 +148,16 @@
       if (r.status === 401 && r.data.sessionReset) {
         r = await api("/api/choose-country", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ country: id }) });
       }
-      if (r.ok && r.data.lockedCountry) lockFinalCountry(r.data.lockedCountry);
-      else if (r.ok && !r.data.restricted) await loadTournament();
-      else {
-        if (r.data.lockedCountry) lockFinalCountry(r.data.lockedCountry);
+      if (r.ok) {
+        lockFinalCountry(id);
+        remember(finalKey(), "");
+        if (!r.data.restricted) await loadTournament();
+      } else {
         err.textContent = r.data.error || "حدث خطأ، حاول مرة أخرى";
         err.hidden = false;
       }
     } catch (e) {
-      err.textContent = "تعذّر تثبيت المنتخب، حاول مرة أخرى";
+      err.textContent = "تعذّر اختيار المنتخب، حاول مرة أخرى";
       err.hidden = false;
     } finally {
       choosingCountry = false;
@@ -181,17 +170,16 @@
     let list = T.countries;
     if (restricted) {
       const allowed = T.countrySelection.allowed;
-      const serverLock = T.countrySelection.lockedCountry;
       let stored = "";
       try { stored = playerStore.getItem(finalKey()) || ""; } catch (e) {}
-      const locked = allowed.includes(serverLock) ? serverLock : allowed.includes(finalLocked) ? finalLocked : allowed.includes(stored) ? stored : "";
-      if (locked) lockFinalCountry(locked);
-      else {
-        finalLocked = "";
-        // الاختيار المحفوظ من مرحلة سابقة لا يثبت المنتخب في النهائي.
-        if (country && !allowed.includes(country)) country = "";
+      finalLocked = "";
+      if (allowed.includes(stored)) {
+        country = stored;
+        remember("aqc_country", country);
       }
-      list = allowed.filter((id) => !finalLocked || id === finalLocked).map((id) => cmap()[id]).filter(Boolean);
+      remember(finalKey(), "");
+      if (country && !allowed.includes(country)) country = "";
+      list = allowed.map((id) => cmap()[id]).filter(Boolean);
     } else finalLocked = "";
     const signature = (restricted ? "final:" : "all:") + list.map((c) => c.id).join(",");
     if (box.dataset.signature !== signature) {
@@ -208,7 +196,7 @@
     $("countries").querySelectorAll(".country").forEach((b) => b.classList.toggle("sel", b.dataset.id === country));
     const c = cmap()[country];
     if (finalRestricted()) {
-      $("pickedLabel").textContent = finalLocked && c ? "منتخبك: " + c.name + " 🔒" : "اختر منتخبك، لا يمكنك تغييره بعد الاختيار";
+      $("pickedLabel").textContent = c && T.countrySelection.allowed.includes(country) ? "منتخبك: " + c.flag + " " + c.name + " · يمكنك تغيير منتخبك بين عُمان وسوريا" : "اختر منتخبك، يمكنك تغييره بحرية بين عُمان وسوريا";
     } else {
       $("pickedLabel").textContent = c ? "دولتك: " + c.flag + " " + c.name : "";
     }
@@ -316,14 +304,13 @@
     if (!ok) {
       if (status === 401 && data.sessionReset && !startPlay._retried) { startPlay._retried = true; $("playBtn").disabled = false; return startPlay(); }
       startPlay._retried = false;
-      if (data.lockedCountry) { lockFinalCountry(data.lockedCountry); renderCountries(); }
       if (data.finalCountryOnly) loadTournament();
       if (status === 429) err.textContent = "انتظر " + Math.ceil((data.retryAfterMs || 15000) / 1000) + " ثانية قبل المباراة التالية";
       else err.textContent = data.error || "حدث خطأ، حاول مرة أخرى";
       err.hidden = false;
       return;
     }
-    if (finalRestricted()) { lockFinalCountry(data.lockedCountry || playingCountry); renderCountries(); }
+    if (finalRestricted()) { lockFinalCountry(playingCountry); renderCountries(); }
     if (data.status === "match") { handleState(data); return; }
     const c = cmap()[country];
     $("searchMe").textContent = c ? c.flag + " " + c.name : "";
@@ -524,12 +511,6 @@
     return { overallRank: ov.rank, totalPoints: ov.total, groupRank: g.rank, group: c.group };
   }
 
-  window.addEventListener("storage", (e) => {
-    if (T && finalRestricted() && e.key === finalKey() && e.newValue && T.countrySelection.allowed.includes(e.newValue)) {
-      lockFinalCountry(e.newValue);
-      renderCountries();
-    }
-  });
   loadTournament();
   setInterval(() => { if (!$("screen-home").hidden) loadTournament(); }, 20000);
 
