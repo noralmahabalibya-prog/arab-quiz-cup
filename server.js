@@ -974,7 +974,7 @@ async function initPostgresV2(merge) {
       if (dbMeta.autoBan || lm.autoBan) {
         const d = dbMeta.autoBan || {}, l = lm.autoBan || {};
         merged.autoBan = {};
-        for (const k of ["sids", "ips", "sidStreaks", "ipStreaks"]) merged.autoBan[k] = { ...(d[k] || {}), ...(l[k] || {}) };
+        for (const k of ["sids", "ips", "sidStreaks", "ipStreaks", "tankSidStreaks", "tankIpStreaks"]) merged.autoBan[k] = { ...(d[k] || {}), ...(l[k] || {}) };
       }
       if (dbMeta.telemetry || lm.telemetry) merged.telemetry = (dbMeta.telemetry || []).concat(lm.telemetry || []).slice(-1000);
       if (dbMeta.daily && lm.daily) {
@@ -1441,7 +1441,7 @@ function recordTelemetry(p, m, res, flagged, reason) {
 }
 
 // ---------- automatic ban for two consecutive matches without answers ----------
-const AUTOBAN_ERROR = "تم حظرك بسبب تعمد الخسارة أو عدم الإجابة في مباراتين متتاليتين";
+const AUTOBAN_ERROR = "تم حظرك بسبب تعمد الخسارة أو عدم الإجابة في مباريات متتالية";
 function autoBanSidKey(sid) {
   return crypto.createHmac("sha256", SESSION_SECRET).update("autoban-sid:" + String(sid)).digest("hex").slice(0, 24);
 }
@@ -1455,34 +1455,40 @@ function rejectAutoBanned(req, res, sid = readSignedSid(req)) {
   res.status(403).json({ error: AUTOBAN_ERROR, blocked: true, autoBanned: true });
   return true;
 }
-function applyIdleResult(p, idle) {
+function applyIdleResult(p, idle, kind = "idle") {
   if (!state.meta || typeof state.meta !== "object") state.meta = {};
   if (!state.meta.autoBan) {
     if (!idle) return;
     state.meta.autoBan = { sids: {}, ips: {}, sidStreaks: {}, ipStreaks: {} };
   }
   const a = state.meta.autoBan;
+  if (!a.tankSidStreaks) a.tankSidStreaks = {};
+  if (!a.tankIpStreaks) a.tankIpStreaks = {};
   const sk = autoBanSidKey(p.sid);
   const ik = p.ip && p.ip !== "unknown" ? (p.ipHash || hashIp(p.ip)) : null;
+  const tank = kind === "tank";
+  const S = tank ? a.tankSidStreaks : a.sidStreaks, I = tank ? a.tankIpStreaks : a.ipStreaks;
+  const limit = tank ? 4 : 2;
   if (!idle) {
-    delete a.sidStreaks[sk];
-    if (ik) delete a.ipStreaks[ik];
+    delete a.sidStreaks[sk]; delete a.tankSidStreaks[sk];
+    if (ik) { delete a.ipStreaks[ik]; delete a.tankIpStreaks[ik]; }
     return;
   }
-  a.sidStreaks[sk] = (a.sidStreaks[sk] || 0) + 1;
-  if (ik) a.ipStreaks[ik] = (a.ipStreaks[ik] || 0) + 1;
-  if (a.sidStreaks[sk] >= 2 || (ik && a.ipStreaks[ik] >= 2)) {
+  // a different kind of bad match does not reset the other streak
+  S[sk] = (S[sk] || 0) + 1;
+  if (ik) I[ik] = (I[ik] || 0) + 1;
+  if (S[sk] >= limit || (ik && I[ik] >= limit)) {
     const already = Boolean(a.sids[sk] && (!ik || a.ips[ik]));
     const now = Date.now();
     a.sids[sk] = a.sids[sk] || now;
     if (ik) a.ips[ik] = a.ips[ik] || now;
-    delete a.sidStreaks[sk];
-    if (ik) delete a.ipStreaks[ik];
+    delete S[sk];
+    if (ik) delete I[ik];
     if (!already) console.log("autoban: nickname=" + JSON.stringify(p.nickname) + " country=" + JSON.stringify(p.country) + " sid=" + String(p.sid).slice(0, 8));
   }
 }
-function safeIdleResult(p, idle) {
-  try { applyIdleResult(p, idle); }
+function safeIdleResult(p, idle, kind) {
+  try { applyIdleResult(p, idle, kind); }
   catch (e) { console.error("autoban: tracking failed:", e.message); }
 }
 function trackIdleMatch(m) {
@@ -1490,7 +1496,8 @@ function trackIdleMatch(m) {
     if (p.idleAttempted || p.answers.some((a) => a.choice !== -1)) {
       // Deliberate loss: answered but got all questions wrong in a finished match.
       const tanked = p.answers.length === QUESTIONS_PER_MATCH && p.answers.every((a) => !a.ok) && !p.voided;
-      safeIdleResult(p, tanked);
+      if (tanked) safeIdleResult(p, true, "tank");
+      else safeIdleResult(p, false);
     } else if (p.answers.length === QUESTIONS_PER_MATCH && (p.idleDelivered || 0) === QUESTIONS_PER_MATCH) {
       // The server also finishes abandoned matches. Only count matches where
       // the client received every question and remained until the end.
