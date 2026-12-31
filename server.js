@@ -243,6 +243,125 @@ async function restoreJordanPoints(pool) {
   }
 }
 
+
+// ---------- 2026-12-31: one-time removal of points from one Oman cheater ----------
+const OMAN_CLEANUP_KEY = "cleanup_oman_cheater_20261231";
+const OMAN_CLEANUP_UID = "adj_" + OMAN_CLEANUP_KEY;
+const OMAN_CLEANUP_AUDIT = PG_SCHEMA + ".oman_cleanup_20261231";
+const OMAN_CLEANUP_FROM = Date.parse("2026-12-31T13:53:00+02:00");
+const OMAN_CLEANUP_END = Date.parse("2027-01-01T00:00:00+02:00");
+// Completion windows observed in Render request logs, used only to verify that
+// the server retained telemetry for every completed round.
+const OMAN_CLEANUP_WINDOWS = [[1798718063124,1798718063149],[1798718110967,1798718111793],[1798718148547,1798718148572],[1798718212526,1798718212551],[1798718229519,1798718229544],[1798718263644,1798718263669],[1798718287284,1798718287309],[1798718310385,1798718310410],[1798718341902,1798718342679],[1798718372851,1798718373640],[1798718397446,1798718398231],[1798718419503,1798718420280],[1798718544595,1798718544620],[1798718564921,1798718564946],[1798718602405,1798718603187],[1798718623747,1798718623772],[1798718639470,1798718639495],[1798718655856,1798718655881],[1798719184837,1798719184862],[1798719206955,1798719206980],[1798719220955,1798719220980],[1798719245594,1798719246372],[1798719278005,1798719278778],[1798719313556,1798719314359],[1798719340083,1798719340893]];
+
+function planOmanCleanup(log, meta, now = Date.now()) {
+  const telemetry = Array.isArray(meta && meta.telemetry) ? meta.telemetry : [];
+  // Find the single stored IP hash present for Oman in every completed round
+  // observed for this player, without publishing the player's IP address.
+  const window0 = OMAN_CLEANUP_WINDOWS[0];
+  const candidateIps = new Set(telemetry.filter((e) => e && e.ip && e.country === "om" &&
+    e.t >= window0[0] && e.t <= window0[1]).map((e) => e.ip));
+  const matchingIps = [...candidateIps].filter((h) => OMAN_CLEANUP_WINDOWS.every(([from, to]) =>
+    telemetry.filter((e) => e && e.ip === h && e.country === "om" && e.t >= from && e.t <= to).length === 1));
+  const ip = matchingIps.length === 1 ? matchingIps[0] : null;
+  const mine = telemetry.filter((e) => e && e.ip === ip && e.t >= OMAN_CLEANUP_FROM && e.t < OMAN_CLEANUP_END && e.country === "om");
+  const base = { at: now, status: "skipped", removedPoints: 0, removedRounds: 0, scoringRounds: 0, voidedRounds: 0, entries: [], adjustment: null,
+    telemetryFirst: telemetry.length ? telemetry[0].t : null, retainedTargetRounds: mine.length };
+  const skip = (reason) => ({ ...base, reason });
+  if (START !== Date.parse("2026-12-25T00:00:00+02:00")) return skip("different tournament");
+  if (!telemetry.length || telemetry[0].t > OMAN_CLEANUP_FROM) return skip("telemetry for the start of this session is no longer retained");
+  if (!ip) return skip("could not uniquely identify the player's stored IP hash");
+  for (const [from, to] of OMAN_CLEANUP_WINDOWS) {
+    const found = mine.filter((e) => e.t >= from && e.t <= to);
+    if (found.length !== 1) return skip("could not uniquely match every completed round reported in the request logs");
+  }
+  const points = (r) => r === "win" ? 10 : r === "draw" ? 3 : r === "loss" ? 0 : null;
+  const matches = (e, t) => e && e.day === 7 && e.c === t.country && !e.ghost && e.r === t.result &&
+    (e.correct || 0) === (t.correct || 0) && e.pts === points(t.result) && e.t >= t.t && e.t <= t.t + 2;
+
+  // The same synchronous finalization writes telemetry and then the ledger row,
+  // normally in the same millisecond and occasionally 1 ms later.
+  const candidates = [];
+  const byTime = new Map();
+  for (const e of log) {
+    if (!e || e.day !== 7 || e.c !== "om" || e.ghost || e.r === "adjust") continue;
+    if (!byTime.has(e.t)) byTime.set(e.t, []);
+    byTime.get(e.t).push(e);
+  }
+  const find = (t) => {
+    const out = [];
+    for (let d = 0; d <= 2; d++) for (const e of byTime.get(t.t + d) || []) if (matches(e, t)) out.push(e);
+    return out;
+  };
+  const used = new Set();
+  let voided = 0;
+  for (const t of mine) {
+    if (t.flagged || t.result === "void") { voided++; continue; }
+    if (points(t.result) === null) return skip("unknown round result");
+    const found = find(t);
+    if (found.length !== 1) return skip("missing or ambiguous ledger entry");
+    const e = found[0];
+    if (!e.u || used.has(e.u)) return skip("ledger entry is not unique");
+    const owners = telemetry.filter((o) => o && !o.flagged && o.result !== "void" && o.country === "om" && matches(e, o));
+    if (owners.length !== 1) return skip("ledger entry matches more than one telemetry record");
+    used.add(e.u);
+    candidates.push({ u: e.u, t: e.t, day: e.day, c: e.c, pts: e.pts, r: e.r, correct: e.correct || 0 });
+  }
+  const total = candidates.reduce((a, e) => a + e.pts, 0);
+  const adjustment = total > 0 ? { t: now, day: 7, c: "om", pts: -total, r: "adjust", correct: 0, u: OMAN_CLEANUP_UID } : null;
+  return { ...base, status: "applied", reason: null, removedPoints: total, removedRounds: candidates.length,
+    scoringRounds: candidates.filter((e) => e.pts > 0).length, voidedRounds: voided, entries: candidates, adjustment };
+}
+function omanCleanupSummary(m) {
+  if (!m) return null;
+  return { at: m.at, status: m.status, reason: m.reason || null, removedPoints: m.removedPoints, removedRounds: m.removedRounds,
+    scoringRounds: m.scoringRounds, voidedRounds: m.voidedRounds, retainedTargetRounds: m.retainedTargetRounds,
+    telemetryFirst: m.telemetryFirst, adjustmentUid: m.adjustment ? m.adjustment.u : null };
+}
+async function omanCleanupPostgres(pool) {
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(20261231, 14170)");
+    // Separate audit table survives metadata writes by the previous instance during deployment.
+    await client.query("CREATE TABLE IF NOT EXISTS " + OMAN_CLEANUP_AUDIT + " (id text PRIMARY KEY, record jsonb NOT NULL)");
+    const existing = await client.query("SELECT record FROM " + OMAN_CLEANUP_AUDIT + " WHERE id = $1", [OMAN_CLEANUP_KEY]);
+    const sr = await client.query("SELECT meta FROM " + V2_STATE + " WHERE id = 1 FOR UPDATE");
+    const meta = sr.rows[0] && sr.rows[0].meta ? sr.rows[0].meta : {};
+    let record = existing.rows[0] ? existing.rows[0].record : (meta.migrations && meta.migrations[OMAN_CLEANUP_KEY]);
+    if (!record) {
+      const adj = await client.query("SELECT uid, t, day, c, pts, r, correct FROM " + V2_LOG + " WHERE uid = $1", [OMAN_CLEANUP_UID]);
+      if (adj.rows.length) {
+        const a = adj.rows[0];
+        throw new Error("adjustment exists without audit record; leaving it unchanged");
+      }
+      if (!sr.rows[0]) throw new Error("state row missing");
+      const lr = await client.query("SELECT uid AS u, t, day, c, pts, r, correct, ghost FROM " + V2_LOG + " WHERE day = 7 AND c = 'om' AND t >= $1 AND t < $2 ORDER BY seq", [OMAN_CLEANUP_FROM, OMAN_CLEANUP_END]);
+      const log = lr.rows.map((e) => ({ ...e, t: Number(e.t) }));
+      record = planOmanCleanup(log, meta);
+      if (record.adjustment) {
+        const a = record.adjustment;
+        await client.query("INSERT INTO " + V2_LOG + " (uid, t, day, c, pts, r, correct, ghost) VALUES ($1,$2,$3,$4,$5,$6,$7,false)", [a.u, a.t, a.day, a.c, a.pts, a.r, a.correct]);
+      }
+    }
+    await client.query("INSERT INTO " + OMAN_CLEANUP_AUDIT + " (id, record) VALUES ($1, $2::jsonb) ON CONFLICT (id) DO NOTHING", [OMAN_CLEANUP_KEY, JSON.stringify(record)]);
+    if (sr.rows[0] && !(meta.migrations && meta.migrations[OMAN_CLEANUP_KEY])) {
+      await client.query("UPDATE " + V2_STATE + " SET meta = jsonb_set(COALESCE(meta, '{}'::jsonb), '{migrations}', COALESCE(meta->'migrations', '{}'::jsonb) || jsonb_build_object($1::text, $2::jsonb), true) WHERE id = 1",
+        [OMAN_CLEANUP_KEY, JSON.stringify(record)]);
+    }
+    await client.query("COMMIT");
+    console.log("OMAN_CLEANUP_20261231 " + JSON.stringify(omanCleanupSummary(record)));
+    return record;
+  } catch (e) {
+    if (client) { try { await client.query("ROLLBACK"); } catch (_) {} }
+    console.error("OMAN_CLEANUP_20261231 failed:", e.message);
+    return null;
+  } finally {
+    if (client) client.release();
+  }
+}
+
 async function initPostgresV2(merge) {
   const pool = newPool();
   try {
@@ -250,6 +369,7 @@ async function initPostgresV2(merge) {
     await pool.query("CREATE TABLE IF NOT EXISTS " + V2_LOG + " (seq bigserial PRIMARY KEY, uid text NOT NULL UNIQUE, t bigint NOT NULL, day integer NOT NULL, c text NOT NULL, pts integer NOT NULL, r text NOT NULL, correct integer NOT NULL DEFAULT 0, ghost boolean NOT NULL DEFAULT false)");
     await pool.query("CREATE TABLE IF NOT EXISTS " + V2_STATE + " (id integer PRIMARY KEY, rounds jsonb NOT NULL DEFAULT '[]'::jsonb, meta jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT now())");
     const jordanRestored = await restoreJordanPoints(pool);
+    const omanCleanup = await omanCleanupPostgres(pool);
     const lr = await pool.query("SELECT uid, t, day, c, pts, r, correct, ghost FROM " + V2_LOG + " ORDER BY seq");
     const sr = await pool.query("SELECT rounds, meta FROM " + V2_STATE + " WHERE id = 1");
     const fromDb = lr.rows.map((x) => {
@@ -294,6 +414,10 @@ async function initPostgresV2(merge) {
         } else if (dbMeta.daily.day > lm.daily.day) merged.daily = dbMeta.daily;
       }
       state.meta = merged;
+    }
+    if (omanCleanup) {
+      if (!state.meta.migrations || typeof state.meta.migrations !== "object") state.meta.migrations = {};
+      state.meta.migrations[OMAN_CLEANUP_KEY] = omanCleanup;
     }
     pgPool = pool;
     storageBackend = "postgres";
@@ -907,6 +1031,8 @@ const BLOCKED_IP_SHA = new Set([
   "f2be2ebbb3223e8ea9418da4e97cac2a72759495f600a8a119b71ebf62b862d5",
   // 2026-12-30: "ضيف" (عُمان) — 38 جولة 12:40–13:05 بتوقيت ليبيا (حظر بالـ IP فقط لأن "ضيف" هو اسم الضيف الافتراضي)
   "f9eda72e836ba102036c792bf1aa10af97fa40a49cdd6afa3a77ab48b71e1cc9",
+  // 2026-12-31: Oman guest — IP only; "ضيف" remains allowed for other players.
+  "c429668ea0d545f960a5575791dc9e17da0b00be5af3c509b30c16eef70e5c31",
 ]);
 // أسماء محظورة بالمطابقة التامة فقط (بعد trim). لا نحظر "ضيف" لأنه الاسم الافتراضي لكل من يلعب بدون اسم.
 const BLOCKED_NICKS_EXACT = new Set(["هيو", "سوري اخسر عمان"]);
@@ -1103,7 +1229,18 @@ app.get("/api/storage", async (req, res) => {
       try { jordanPointsRestore = await jordanRestoreStatus(pgPool); }
       catch (e) { jordanPointsRestore = { error: "query failed" }; }
     }
-    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff, jordanPointsRestore });
+    let omanCleanup = null;
+    if (pgPool && storageBackend === "postgres") {
+      try {
+        const r = await pgPool.query("SELECT record FROM " + OMAN_CLEANUP_AUDIT + " WHERE id = $1", [OMAN_CLEANUP_KEY]);
+        if (r.rows[0]) {
+          omanCleanup = omanCleanupSummary(r.rows[0].record);
+          const a = await pgPool.query("SELECT uid, t, day, c, pts, r FROM " + V2_LOG + " WHERE uid = $1", [OMAN_CLEANUP_UID]);
+          omanCleanup.persistedAdjustment = a.rows[0] ? { ...a.rows[0], t: Number(a.rows[0].t) } : null;
+        }
+      } catch (e) { omanCleanup = { error: "query failed" }; }
+    }
+    return res.json({ backend: storageBackend, databaseConfigured: Boolean(DATABASE_URL), schema: storageBackend === "postgres" ? PG_SCHEMA : null, memory: { logEntries: state.log.length, rounds: state.rounds.length }, db: dbLog, restoredFrom: RESTORE.cutoff, jordanPointsRestore, omanCleanup });
   }
   if (pgPool && storageBackend === "postgres") {
     try { const r = await pgPool.query(`SELECT jsonb_array_length(log) AS n, jsonb_array_length(rounds) AS m, updated_at FROM ${PG_SCHEMA}.state WHERE id = 1`); if (r.rows[0]) dbLog = { logEntries: r.rows[0].n, rounds: r.rows[0].m, updatedAt: r.rows[0].updated_at }; } catch (e) { dbLog = { error: "query failed" }; }
@@ -1507,6 +1644,16 @@ async function main() {
     console.log("storage: json file (DATABASE_URL not set)");
   }
   runMigrations();
+  // Local JSON mode only. Production never deducts points from a fallback file.
+  if (!DATABASE_URL && !state.meta.migrations[OMAN_CLEANUP_KEY]) {
+    for (const e of state.log) entryUid(e);
+    const record = planOmanCleanup(state.log, state.meta);
+    state.meta.migrations[OMAN_CLEANUP_KEY] = record;
+    if (record.adjustment) state.log.push(record.adjustment);
+    statsCache = null;
+    save();
+    console.log("OMAN_CLEANUP_20261231 " + JSON.stringify(omanCleanupSummary(record)));
+  }
   app.listen(PORT, "0.0.0.0", () => console.log("arab-quiz-cup listening on " + PORT));
 }
 for (const sig of ["SIGTERM", "SIGINT"]) {
