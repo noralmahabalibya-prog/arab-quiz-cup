@@ -1060,15 +1060,19 @@ async function connectV2(attempts, merge) {
 }
 
 // ---------- tournament ----------
+// Extra final time to make up for downtime (minutes, env FINAL_EXTRA_MIN).
+function finalExtraMs() { const m = Number(process.env.FINAL_EXTRA_MIN || 0); return m > 0 ? m * 60000 : 0; }
 function stageInfo(now = Date.now()) {
-  const elapsed = now - START;
+  const extra = finalExtraMs();
+  let elapsed = now - START;
+  if (extra && elapsed >= 7 * DAY) elapsed = elapsed < 7 * DAY + extra ? 7 * DAY - 1 : elapsed - extra;
   let day = Math.floor(elapsed / DAY) + 1;
   if (day < 1) day = 1;
   let stage, stageName, endsAt;
   if (day <= 4) { stage = "groups"; stageName = "دور المجموعات"; endsAt = START + 4 * DAY; }
   else if (day === 5) { stage = "qf"; stageName = "ربع النهائي"; endsAt = START + 5 * DAY; }
   else if (day === 6) { stage = "sf"; stageName = "نصف النهائي"; endsAt = START + 6 * DAY; }
-  else if (day === 7) { stage = "final"; stageName = "النهائي"; endsAt = START + 7 * DAY; }
+  else if (day === 7) { stage = "final"; stageName = "النهائي"; endsAt = START + 7 * DAY + extra; }
   else { stage = "ended"; stageName = "انتهت البطولة"; endsAt = null; day = Math.min(day, 8); }
   return { day, stage, stageName, endsAt, startsAt: START, now };
 }
