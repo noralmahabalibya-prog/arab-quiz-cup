@@ -344,10 +344,19 @@
           if (timeout) clearTimeout(timeout);
         }
         const { ok, data } = result;
+        if (!ok && data.autoBanned) { showAutoBan(data.error); return; }
         if (!ok) { poll(3000); return; }
         if (!handleState(data)) poll();
       } catch (e) { poll(3000); }
     }, typeof delay === "number" ? delay : 600);
+  }
+
+  function showAutoBan(message) {
+    clearTimeout(pollTimer);
+    clearInterval(tickTimer);
+    show("home");
+    $("homeError").textContent = message;
+    $("homeError").hidden = false;
   }
 
   // returns true if no further polling needed
@@ -404,6 +413,7 @@
     btns.forEach((b) => (b.disabled = true));
     try {
       const { data } = await api("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ index: curIndex, choice }) });
+      if (data.autoBanned) { showAutoBan(data.error); return; }
       if (data.tooFast) {
         // إجابة أسرع من الحد البشري: السيرفر لم يسجّلها، نعيد تفعيل الخيارات
         toast(data.error || "إجابة سريعة جداً، خذ وقتك في القراءة!");
@@ -489,6 +499,12 @@
       '<div class="rankbox">' + c.flag + " " + esc(c.name) + " · الترتيب العام: " + rank.overallRank + " من 22 · المجموعة " + rank.group + ": المركز " + rank.groupRank + "<br>مجموع نقاط الدولة: " + rank.totalPoints + "</div>" +
       '<div class="share-row"><button class="btn gold" id="shareBtn">📤 مشاركة</button><button class="btn ghost" id="shareX">𝕏</button><button class="btn ghost" id="shareWa">واتساب</button></div>' +
       '<div class="actions"><button class="btn primary" id="againBtn">⚔️ العب مرة أخرى</button><button class="btn ghost" id="homeBtn">الرئيسية</button></div>';
+    if (r.autoBanned) {
+      const banNote = document.createElement("div");
+      banNote.className = "rankbox";
+      banNote.textContent = r.autoBanMessage;
+      $("resultCard").prepend(banNote);
+    }
     $("reviewCard").innerHTML = '<b>مراجعة الأسئلة</b><div class="review">' + r.review.map((x, i) => "<div><span>" + (i + 1) + ". " + esc(x.text) + '</span><span>' + (x.your ? "✅" : "❌") + " " + esc(x.answer) + "</span></div>").join("") + "</div>";
     renderStandings($("resultStandings"));
     const text = shareText(r.outcome, c);

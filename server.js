@@ -280,6 +280,11 @@ async function initPostgresV2(merge) {
           };
         } else merged.finalCountryLocks = dbL && dbL.startsAt === START ? dbL : (localL && localL.startsAt === START ? localL : (dbL || localL));
       }
+      if (dbMeta.autoBan || lm.autoBan) {
+        const d = dbMeta.autoBan || {}, l = lm.autoBan || {};
+        merged.autoBan = {};
+        for (const k of ["sids", "ips", "sidStreaks", "ipStreaks"]) merged.autoBan[k] = { ...(d[k] || {}), ...(l[k] || {}) };
+      }
       if (dbMeta.telemetry || lm.telemetry) merged.telemetry = (dbMeta.telemetry || []).concat(lm.telemetry || []).slice(-1000);
       if (dbMeta.daily && lm.daily) {
         if (dbMeta.daily.day === lm.daily.day) {
@@ -637,7 +642,7 @@ function startAsync(entry) {
 function tryMatchmake() {
   const now = Date.now();
   // إزالة المنتظرين الذين توقفوا عن الاستعلام
-  for (let i = queue.length - 1; i >= 0; i--) if (now - queue[i].lastSeen > 6000) queue.splice(i, 1);
+  for (let i = queue.length - 1; i >= 0; i--) if (now - queue[i].lastSeen > 6000 || (!queue[i].matchId && autoBanned(queue[i].sid, queue[i].ip))) queue.splice(i, 1);
   for (let i = 0; i < queue.length; i++) {
     const a = queue[i];
     if (a.matchId) continue;
@@ -684,7 +689,7 @@ function recordAnswer(m, p, choice, ms) {
   p.totalMs += ms;
   p.idx++;
   p.qStart = null;
-  if (p.idx >= QUESTIONS_PER_MATCH) p.done = true;
+  if (p.idx >= QUESTIONS_PER_MATCH) { p.done = true; p.idleDoneAt = Date.now(); }
   return { ok };
 }
 
@@ -720,6 +725,64 @@ function recordTelemetry(p, m, res, flagged, reason) {
     rejectedFast: p.rejectedFast || 0, result: res ? res.r : null, flagged: Boolean(flagged), reason: reason || null,
   });
   state.meta.telemetry = list.slice(-1000);
+}
+
+// ---------- automatic ban for two consecutive matches without answers ----------
+const AUTOBAN_ERROR = "تم حظرك بسبب عدم الإجابة في مباراتين متتاليتين";
+function autoBanSidKey(sid) {
+  return crypto.createHmac("sha256", SESSION_SECRET).update("autoban-sid:" + String(sid)).digest("hex").slice(0, 24);
+}
+function autoBanned(sid, ip) {
+  const a = state.meta && state.meta.autoBan;
+  if (!a) return false;
+  return Boolean((sid && a.sids && a.sids[autoBanSidKey(sid)]) || (ip && ip !== "unknown" && a.ips && a.ips[hashIp(ip)]));
+}
+function rejectAutoBanned(req, res, sid = readSignedSid(req)) {
+  if (!autoBanned(sid, getIp(req))) return false;
+  res.status(403).json({ error: AUTOBAN_ERROR, blocked: true, autoBanned: true });
+  return true;
+}
+function applyIdleResult(p, idle) {
+  if (!state.meta || typeof state.meta !== "object") state.meta = {};
+  if (!state.meta.autoBan) {
+    if (!idle) return;
+    state.meta.autoBan = { sids: {}, ips: {}, sidStreaks: {}, ipStreaks: {} };
+  }
+  const a = state.meta.autoBan;
+  const sk = autoBanSidKey(p.sid);
+  const ik = p.ip && p.ip !== "unknown" ? (p.ipHash || hashIp(p.ip)) : null;
+  if (!idle) {
+    delete a.sidStreaks[sk];
+    if (ik) delete a.ipStreaks[ik];
+    return;
+  }
+  a.sidStreaks[sk] = (a.sidStreaks[sk] || 0) + 1;
+  if (ik) a.ipStreaks[ik] = (a.ipStreaks[ik] || 0) + 1;
+  if (a.sidStreaks[sk] >= 2 || (ik && a.ipStreaks[ik] >= 2)) {
+    const already = Boolean(a.sids[sk] && (!ik || a.ips[ik]));
+    const now = Date.now();
+    a.sids[sk] = a.sids[sk] || now;
+    if (ik) a.ips[ik] = a.ips[ik] || now;
+    delete a.sidStreaks[sk];
+    if (ik) delete a.ipStreaks[ik];
+    if (!already) console.log("autoban: nickname=" + JSON.stringify(p.nickname) + " country=" + JSON.stringify(p.country) + " sid=" + String(p.sid).slice(0, 8));
+  }
+}
+function safeIdleResult(p, idle) {
+  try { applyIdleResult(p, idle); }
+  catch (e) { console.error("autoban: tracking failed:", e.message); }
+}
+function trackIdleMatch(m) {
+  for (const p of m.players) {
+    if (p.idleAttempted || p.answers.some((a) => a.choice !== -1)) {
+      safeIdleResult(p, false);
+    } else if (p.answers.length === QUESTIONS_PER_MATCH && (p.idleDelivered || 0) === QUESTIONS_PER_MATCH) {
+      // The server also finishes abandoned matches. Only count matches where
+      // the client received every question and remained until the end.
+      if (p.idleClientEnd) safeIdleResult(p, true);
+      else p.idlePending = true;
+    }
+  }
 }
 
 function finalize(m) {
@@ -773,12 +836,22 @@ function finalize(m) {
   }
   if (state.rounds.length > 600) state.rounds = state.rounds.slice(-600);
   m.results = results;
+  trackIdleMatch(m);
   save();
 }
 
 function playerState(m, p) {
   advanceTimeouts(m);
   finalize(m);
+  if (p.done) {
+    const now = Date.now();
+    // Confirm presence only if the client is still here shortly after its last question.
+    if (!p.idleClientEnd && p.idleDoneAt && now - p.idleDoneAt <= 15000) p.idleClientEnd = now;
+    if (p.idlePending) {
+      p.idlePending = false;
+      if (now - m.finishedAt <= 15000) { safeIdleResult(p, true); save(); }
+    }
+  }
   const base = { matchId: m.id, mode: m.mode };
   if (m.mode === "live") {
     const o = m.players.find((x) => x !== p);
@@ -800,12 +873,14 @@ function playerState(m, p) {
         qids: m.qids.map((qid) => QID[qid]),
         counted: dayNow() <= 7 && !res.voided,
         voided: Boolean(res.voided),
+        ...(autoBanned(p.sid, p.ip) ? { autoBanned: true, autoBanMessage: AUTOBAN_ERROR } : {}),
         voidMessage: res.voided ? "لم تُحتسب هذه الجولة: زمن الإجابات أسرع من الحد البشري الطبيعي." : null,
       },
     };
   }
   if (p.done) return { ...base, status: "waiting_opponent" };
   if (!p.qStart) p.qStart = Date.now();
+  p.idleDelivered = Math.max(p.idleDelivered || 0, p.idx + 1);
   return { ...base, status: "playing", question: questionView(m, p.idx), remainingMs: Math.max(0, QUESTION_MS - (Date.now() - p.qStart)) };
 }
 
@@ -1048,6 +1123,7 @@ app.get("/api/tournament", (req, res) => {
 
 // تثبيت المنتخب عند اختيار العلم في النهائي
 app.post("/api/choose-country", (req, res) => {
+  if (rejectAutoBanned(req, res)) return;
   const blockWhy = botBlockReason(req, null);
   if (blockWhy) return res.status(403).json({ error: "التشغيل الآلي غير مسموح في المسابقة", blocked: true });
   const sessionId = requireSession(req, res);
@@ -1176,6 +1252,7 @@ app.post("/api/admin/cleanup-bots", async (req, res) => {
 });
 
 app.post("/api/play", (req, res) => {
+  if (rejectAutoBanned(req, res)) return;
   const { country } = req.body || {};
   const rawNick = cleanNick(req.body && req.body.nickname);
   const blockWhy = botBlockReason(req, rawNick);
@@ -1197,6 +1274,7 @@ app.post("/api/play", (req, res) => {
     const m = matches.get(sess.matchId);
     const p = m.players.find((x) => x.sid === sessionId);
     advanceTimeouts(m); finalize(m);
+    if (rejectAutoBanned(req, res, sessionId)) return;
     if (p && !m.finished) {
       if (!checkFinalCountry(req, res, sessionId, p.country, true)) return;
       return res.json({ status: "match", ...playerState(m, p), lockedCountry: stageInfo().stage === "final" ? country : null });
@@ -1227,6 +1305,14 @@ app.post("/api/play", (req, res) => {
 app.get("/api/status", (req, res) => {
   // الجلسة من الكوكي الموقّع فقط؛ أي sid في الرابط يُتجاهل
   const sid = readSignedSid(req);
+  if (autoBanned(sid, getIp(req))) {
+    // Allow the player to view the finished result, but deny further play.
+    const bannedSess = sid && sessions.get(sid);
+    const bannedMatch = bannedSess && bannedSess.matchId && matches.get(bannedSess.matchId);
+    const bannedPlayer = bannedMatch && bannedMatch.players.find((x) => x.sid === sid);
+    if (bannedMatch && bannedPlayer && bannedMatch.finished) return res.json(playerState(bannedMatch, bannedPlayer));
+    if (rejectAutoBanned(req, res, sid)) return;
+  }
   if (!sid) return res.json({ status: "idle" });
   tryMatchmake();
   const q = queue.find((x) => x.sid === sid);
@@ -1246,6 +1332,7 @@ app.get("/api/status", (req, res) => {
 });
 
 app.post("/api/answer", (req, res) => {
+  if (rejectAutoBanned(req, res)) return;
   const { index } = req.body || {};
   let { choice } = req.body || {};
   const blockWhyReq = botBlockReason(req, null);
@@ -1270,6 +1357,7 @@ app.post("/api/answer", (req, res) => {
   if (index !== p.idx) return res.json(playerState(m, p));
   if (!p.qStart) p.qStart = Date.now();
   const elapsed = Date.now() - p.qStart;
+  if (Number.isInteger(choice) && choice >= 0 && choice < BANK[m.qids[p.idx]][1].length) p.idleAttempted = true;
   choice = Number.isInteger(choice) ? choice : -1;
   if (elapsed > QUESTION_MS + GRACE_MS) choice = -1;
   // رفض الإجابات الأسرع من الحد البشري (لا تُحتسب ولا ينتقل السؤال)
@@ -1280,6 +1368,7 @@ app.post("/api/answer", (req, res) => {
   }
   const answeredIdx = p.idx;
   const fb = recordAnswer(m, p, choice, Math.min(elapsed, QUESTION_MS));
+  if (fb && p.done) p.idleClientEnd = Date.now();
   // الإجابة الصحيحة للسؤال الذي سُجّلت إجابته للتو فقط (للعرض بعد الإجابة، لا تؤثر على النقاط)
   if (fb) fb.correctIndex = correctChoice(m, answeredIdx);
   finalize(m);
