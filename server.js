@@ -1444,7 +1444,7 @@ function recordTelemetry(p, m, res, flagged, reason) {
 }
 
 // ---------- automatic ban for two consecutive matches without answers ----------
-const AUTOBAN_AMNESTY_AT = 1798735729128;
+const AUTOBAN_AMNESTY_AT = 1798742277765;
 const AUTOBAN_ERROR = "تم حظرك بسبب تعمد الخسارة أو عدم الإجابة في مباريات متتالية";
 function autoBanSidKey(sid) {
   return crypto.createHmac("sha256", SESSION_SECRET).update("autoban-sid:" + String(sid)).digest("hex").slice(0, 24);
