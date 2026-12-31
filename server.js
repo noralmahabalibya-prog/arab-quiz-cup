@@ -1444,6 +1444,7 @@ function recordTelemetry(p, m, res, flagged, reason) {
 }
 
 // ---------- automatic ban for two consecutive matches without answers ----------
+const AUTOBAN_AMNESTY_AT = 1798735729128;
 const AUTOBAN_ERROR = "تم حظرك بسبب تعمد الخسارة أو عدم الإجابة في مباريات متتالية";
 function autoBanSidKey(sid) {
   return crypto.createHmac("sha256", SESSION_SECRET).update("autoban-sid:" + String(sid)).digest("hex").slice(0, 24);
@@ -1451,7 +1452,9 @@ function autoBanSidKey(sid) {
 function autoBanned(sid, ip) {
   const a = state.meta && state.meta.autoBan;
   if (!a) return false;
-  return Boolean((sid && a.sids && a.sids[autoBanSidKey(sid)]) || (ip && ip !== "unknown" && a.ips && a.ips[hashIp(ip)]));
+  // Auto-bans issued before the owner's 2026-12-31 18:50 amnesty are ignored.
+  const live = (v) => Number(v) >= AUTOBAN_AMNESTY_AT;
+  return Boolean((sid && a.sids && live(a.sids[autoBanSidKey(sid)])) || (ip && ip !== "unknown" && a.ips && live(a.ips[hashIp(ip)])));
 }
 function rejectAutoBanned(req, res, sid = readSignedSid(req)) {
   if (!autoBanned(sid, getIp(req))) return false;
@@ -1481,10 +1484,11 @@ function applyIdleResult(p, idle, kind = "idle") {
   S[sk] = (S[sk] || 0) + 1;
   if (ik) I[ik] = (I[ik] || 0) + 1;
   if (S[sk] >= limit || (ik && I[ik] >= limit)) {
-    const already = Boolean(a.sids[sk] && (!ik || a.ips[ik]));
     const now = Date.now();
-    a.sids[sk] = a.sids[sk] || now;
-    if (ik) a.ips[ik] = a.ips[ik] || now;
+    const fresh = (v) => Number(v) >= AUTOBAN_AMNESTY_AT ? v : now;
+    const already = Boolean(Number(a.sids[sk]) >= AUTOBAN_AMNESTY_AT && (!ik || Number(a.ips[ik]) >= AUTOBAN_AMNESTY_AT));
+    a.sids[sk] = fresh(a.sids[sk]);
+    if (ik) a.ips[ik] = fresh(a.ips[ik]);
     delete S[sk];
     if (ik) delete I[ik];
     if (!already) console.log("autoban: nickname=" + JSON.stringify(p.nickname) + " country=" + JSON.stringify(p.country) + " sid=" + String(p.sid).slice(0, 8));
@@ -1648,14 +1652,17 @@ const BLOCKED_IP_SHA = new Set([
   "4e4ffa12ff36d46c2d553088d6fc53c4bf61740df07d659cccd602285accb357",
 ]);
 // أسماء محظورة بالمطابقة التامة فقط (بعد trim). لا نحظر "ضيف" لأنه الاسم الافتراضي لكل من يلعب بدون اسم.
-const BLOCKED_NICKS_EXACT = new Set(["هيو", "سوري اخسر عمان"]);
+const BLOCKED_NICKS_EXACT = new Set(["سوري اخسر عمان"]); // offensive name only
 // 2026-12-31: اسم مسيء «سوري اخسر عمان» وأشكاله القريبة
 const BLOCKED_NICK_RE = /[اأإآ]خسر[يى]?\s*[عغ]مان/;
 const BLOCKED_IP_HMAC = new Set(String(process.env.BLOCKED_IP_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
 function ipBlockDigest(ip) {
   return crypto.createHash("sha256").update("aqc-block:" + String(ip || "").trim()).digest("hex");
 }
+// 2026-12-31 18:50: owner lifted all bans; the lists above are kept for reference only.
+const UNBAN_ALL = true;
 function isBlockedIp(ip) {
+  if (UNBAN_ALL) return false;
   return BLOCKED_IP_SHA.has(ipBlockDigest(ip)) || BLOCKED_IP_HMAC.has(hashIp(ip));
 }
 function botBlockReason(req, nickname) {
