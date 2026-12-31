@@ -811,7 +811,9 @@ const BLOCKED_IP_SHA = new Set([
   "f9eda72e836ba102036c792bf1aa10af97fa40a49cdd6afa3a77ab48b71e1cc9",
 ]);
 // أسماء محظورة بالمطابقة التامة فقط (بعد trim). لا نحظر "ضيف" لأنه الاسم الافتراضي لكل من يلعب بدون اسم.
-const BLOCKED_NICKS_EXACT = new Set(["هيو"]);
+const BLOCKED_NICKS_EXACT = new Set(["هيو", "سوري اخسر عمان"]);
+// 2026-12-31: اسم مسيء «سوري اخسر عمان» وأشكاله القريبة
+const BLOCKED_NICK_RE = /[اأإآ]خسر[يى]?\s*[عغ]مان/;
 const BLOCKED_IP_HMAC = new Set(String(process.env.BLOCKED_IP_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
 function ipBlockDigest(ip) {
   return crypto.createHash("sha256").update("aqc-block:" + String(ip || "").trim()).digest("hex");
@@ -827,7 +829,7 @@ function botBlockReason(req, nickname) {
   if (!ua) return "missing_ua";
   if (BOT_UA_RE.test(ua) || /HeadlessChrome/i.test(secChUa)) return "automation_ua";
   if (nickname !== null && nickname !== undefined && BOT_NICK_RE.test(String(nickname).trim())) return "bot_nickname";
-  if (nickname !== null && nickname !== undefined && BLOCKED_NICKS_EXACT.has(String(nickname).trim())) return "blocked_nickname";
+  if (nickname !== null && nickname !== undefined && (BLOCKED_NICKS_EXACT.has(String(nickname).trim()) || BLOCKED_NICK_RE.test(String(nickname).replace(/[\u064B-\u0652\u0640]/g, "")))) return "blocked_nickname";
   return null;
 }
 function isBotRound(r) {
