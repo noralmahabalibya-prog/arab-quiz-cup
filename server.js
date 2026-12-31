@@ -1441,7 +1441,7 @@ function recordTelemetry(p, m, res, flagged, reason) {
 }
 
 // ---------- automatic ban for two consecutive matches without answers ----------
-const AUTOBAN_ERROR = "تم حظرك بسبب عدم الإجابة في مباراتين متتاليتين";
+const AUTOBAN_ERROR = "تم حظرك بسبب تعمد الخسارة أو عدم الإجابة في مباراتين متتاليتين";
 function autoBanSidKey(sid) {
   return crypto.createHmac("sha256", SESSION_SECRET).update("autoban-sid:" + String(sid)).digest("hex").slice(0, 24);
 }
@@ -1488,7 +1488,9 @@ function safeIdleResult(p, idle) {
 function trackIdleMatch(m) {
   for (const p of m.players) {
     if (p.idleAttempted || p.answers.some((a) => a.choice !== -1)) {
-      safeIdleResult(p, false);
+      // Deliberate loss: answered but got all questions wrong in a finished match.
+      const tanked = p.answers.length === QUESTIONS_PER_MATCH && p.answers.every((a) => !a.ok) && !p.voided;
+      safeIdleResult(p, tanked);
     } else if (p.answers.length === QUESTIONS_PER_MATCH && (p.idleDelivered || 0) === QUESTIONS_PER_MATCH) {
       // The server also finishes abandoned matches. Only count matches where
       // the client received every question and remained until the end.
