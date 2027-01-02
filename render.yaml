@@ -9,6 +9,4 @@ services:
     healthCheckPath: /healthz
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: alaadin-translate-db
-          property: connectionString
+        sync: false
